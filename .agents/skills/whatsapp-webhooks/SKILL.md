@@ -158,9 +158,16 @@ If a webhook request to your endpoint receives an HTTP status code other than 20
 
 Note that Meta sends retries to all apps that have subscribed to webhooks (and their appropriate fields) for the Messaging account. These retries can result in duplicate webhook notifications.
 
-## Mutual TLS
+## Mutual TLS (mTLS)
 
-Webhooks support mutual TLS (mTLS) for added security. See Graph API's [mTLS for webhooks](https://developers.facebook.com/docs/graph-api/webhooks/getting-started#mtls-for-webhooks) document to learn how to enable and use mTLS.
+Webhooks support mutual TLS (mTLS) for added infrastructure security:
+- **Is it mandatory?** No. mTLS is **completely optional**. Standard production setups using HTTPS + `hub.verify_token` + `X-Hub-Signature-256` payload verification meet Meta's security requirements.
+- **Serverless / Vercel compatibility:** Vercel edge/serverless runtimes terminate TLS automatically and do not support custom client CA trust stores. Therefore, keep mTLS **disabled** in the Meta App Dashboard for Vercel/Next.js deployments.
+- **How it works (for custom infrastructure like Nginx / AWS ALB):**
+  1. Meta's client certificate presents Common Name: `CN=client.webhooks.fbclientcerts.com`.
+  2. Download Meta's outbound API CA certificate (`meta-outbound-api-ca-2025-12.pem`) and register it with your load balancer's trust store.
+  3. Validate both the CA signature and the Common Name `client.webhooks.fbclientcerts.com`.
+  4. Note: mTLS proves the request originates from Meta's infrastructure, but does **not** identify which specific app sent it. You must still validate `X-Hub-Signature-256` using your App Secret.
 
 ## IP addresses
 
