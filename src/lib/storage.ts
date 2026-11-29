@@ -105,7 +105,7 @@ export const DEFAULT_SETTINGS: SalonSettings = {
   tagline: "Ultra-Premium Unisex Salon & Spa Experience",
   address: "Shop 14-16, Main Market, Laxmi Nagar, New Delhi, 110092",
   phone: "+91 98765 43210",
-  email: "hello@belezia.com",
+  email: "expertsatbelezia@gmail.com",
   gst_number: "29ABCDE1234F1Z5",
   currency_symbol: "₹",
   currency_code: "INR",
@@ -396,11 +396,12 @@ export function initStorage() {
         } catch {}
       }
 
-      // Migrate salon settings to ensure updated name
+      // Migrate salon settings to ensure updated name and email
       const rawSettings = localStorage.getItem(KEYS.SETTINGS);
       if (rawSettings) {
         try {
           const storedSettings = JSON.parse(rawSettings);
+          let settingsChanged = false;
           if (
             storedSettings &&
             (storedSettings.salon_name?.includes("Luxe") ||
@@ -408,6 +409,18 @@ export function initStorage() {
           ) {
             storedSettings.salon_name = "Belezia Salon Laxmi Nagar";
             storedSettings.address = "Shop 14-16, Main Market, Laxmi Nagar, New Delhi, 110092";
+            settingsChanged = true;
+          }
+          if (
+            storedSettings &&
+            (!storedSettings.email ||
+              storedSettings.email === "hello@belezia.com" ||
+              storedSettings.email.includes("@belezia.com"))
+          ) {
+            storedSettings.email = "expertsatbelezia@gmail.com";
+            settingsChanged = true;
+          }
+          if (settingsChanged) {
             localStorage.setItem(KEYS.SETTINGS, JSON.stringify(storedSettings));
           }
         } catch {}

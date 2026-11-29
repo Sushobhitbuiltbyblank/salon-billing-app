@@ -230,7 +230,7 @@ describe("L'Oréal Professional Day Campaign & WhatsApp Integration", () => {
       tagline: "Unisex Salon & Spa",
       address: "Shop 14-16, Laxmi Nagar, Delhi",
       phone: "+91-7290828680",
-      email: "contact@belezia.com",
+      email: "expertsatbelezia@gmail.com",
       gst_number: "07AAAAA0000A1Z5",
       currency_symbol: "₹",
       currency_code: "INR",

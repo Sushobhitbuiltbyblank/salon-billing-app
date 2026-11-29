@@ -229,8 +229,8 @@ export default function PrivacyPolicyPage() {
             <ol className="space-y-2 list-decimal list-inside text-zinc-300">
               <li>
                 <strong>By Email:</strong> Send an email to{" "}
-                <a href="mailto:hello@belezia.com" className="text-purple-400 underline">
-                  hello@belezia.com
+                <a href="mailto:expertsatbelezia@gmail.com" className="text-purple-400 underline">
+                  expertsatbelezia@gmail.com
                 </a>{" "}
                 with the subject line <code className="bg-zinc-800 px-1 py-0.5 rounded text-white">&quot;Data Deletion Request&quot;</code> along with your registered phone number.
               </li>
@@ -294,7 +294,7 @@ export default function PrivacyPolicyPage() {
                 <span className="font-semibold text-zinc-300">Privacy Desk</span>
               </div>
               <p className="text-xs text-zinc-400">
-                hello@belezia.com
+                expertsatbelezia@gmail.com
               </p>
             </div>
           </div>

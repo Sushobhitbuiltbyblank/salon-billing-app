@@ -158,7 +158,7 @@ export default function TermsOfServicePage() {
           <div className="text-xs space-y-1 text-zinc-300">
             <p><strong>Belezia Salon Laxmi Nagar</strong></p>
             <p>Shop 14-16, Main Market, Laxmi Nagar, New Delhi 110092</p>
-            <p>Email: <a href="mailto:hello@belezia.com" className="text-purple-400 underline">hello@belezia.com</a> • Phone: +91 7290828680</p>
+            <p>Email: <a href="mailto:expertsatbelezia@gmail.com" className="text-purple-400 underline">expertsatbelezia@gmail.com</a> • Phone: +91 7290828680</p>
           </div>
         </section>
 

@@ -150,7 +150,7 @@ VALUES (
     'Ultra-Premium Unisex Salon & Spa Experience',
     'Shop 14-16, Galleria Boulevard, Indiranagar, Bengaluru, 560038',
     '+91 98765 43210',
-    'hello@belezia.com',
+    'expertsatbelezia@gmail.com',
     '29ABCDE1234F1Z5',
     '₹',
     'belezia@okaxis',

@@ -82,8 +82,8 @@ export default function DataDeletionPage() {
               </div>
               <p className="text-xs text-zinc-400 pl-7">
                 Send an email to{" "}
-                <a href="mailto:hello@belezia.com" className="text-purple-400 underline font-medium">
-                  hello@belezia.com
+                <a href="mailto:expertsatbelezia@gmail.com" className="text-purple-400 underline font-medium">
+                  expertsatbelezia@gmail.com
                 </a>{" "}
                 with the subject line:
                 <br />

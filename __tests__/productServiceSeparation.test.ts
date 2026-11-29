@@ -15,7 +15,7 @@ describe("Product and Service Sales Separation", () => {
     tagline: "Luxury Beauty & Wellness",
     address: "Laxmi Nagar, Delhi",
     phone: "9876543210",
-    email: "info@belezia.com",
+    email: "expertsatbelezia@gmail.com",
     gst_number: "07AAAAA0000A1Z5",
     currency_symbol: "₹",
     currency_code: "INR",
