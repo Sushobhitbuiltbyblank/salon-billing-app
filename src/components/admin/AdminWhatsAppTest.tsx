@@ -333,9 +333,10 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
         setLastResult({
           success: false,
           error: data.error || `Failed to send message (HTTP ${res.status})`,
+          hint: data.hint,
           clickToChatUrl: data.clickToChatUrl,
           responsePayload: data.details || data,
-        });
+        } as any);
 
         addLog({
           id: `log-${Date.now()}`,
@@ -768,6 +769,11 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
                     <p className="font-bold">
                       {lastResult.success ? lastResult.message : lastResult.error}
                     </p>
+                    {!lastResult.success && (lastResult as any).hint && (
+                      <div className="mt-2 p-2.5 rounded-lg bg-black/50 border border-rose-500/30 text-rose-300 text-[11px] leading-relaxed">
+                        <span className="font-extrabold text-amber-300">💡 Root Cause & Solution:</span> {(lastResult as any).hint}
+                      </div>
+                    )}
                     {lastResult.messageId && (
                       <p className="font-mono text-[10px] text-zinc-400 mt-0.5 truncate">
                         Message ID: {lastResult.messageId} • Duration: {lastResult.durationMs}ms

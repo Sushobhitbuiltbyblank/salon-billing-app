@@ -5,9 +5,12 @@ export const dynamic = "force-dynamic";
 
 export interface SendWhatsAppRequest {
   phone: string;
-  message: string;
+  message?: string;
   customerName?: string;
   provider?: "mock" | "meta" | "custom_webhook";
+  templateName?: string;
+  templateLanguage?: string;
+  templateComponents?: any[];
   config?: {
     apiToken?: string;
     phoneNumberId?: string;
@@ -16,11 +19,73 @@ export interface SendWhatsAppRequest {
   };
 }
 
+function parseMetaErrorMessage(metaData: any, status: number): { error: string; hint: string } {
+  const err = metaData?.error;
+  const code = err?.code;
+  const rawMsg = err?.message || `Meta API returned HTTP status ${status}`;
+
+  if (code === 131047) {
+    return {
+      error: "WhatsApp 24-Hour Policy Window Restriction (#131047)",
+      hint: "Meta prohibits sending free-form text messages to customers who have not messaged your number in the last 24 hours. Outside this window, you must send an approved WhatsApp Template message, or have the customer send a message to your business number first.",
+    };
+  }
+
+  if (code === 190) {
+    return {
+      error: "WhatsApp Access Token Expired or Invalid (#190)",
+      hint: "Your temporary Graph API token has expired. In Meta Business Manager, create a System User and generate a permanent access token with whatsapp_business_messaging permissions.",
+    };
+  }
+
+  if (code === 131030) {
+    return {
+      error: "Recipient Phone Number Not in Allowed List (#131030)",
+      hint: "Your Meta App is in Development/Test mode. You can only send messages to verified test numbers added in App Dashboard > WhatsApp > API Setup > Step 1, or you must switch your Meta App to Live mode.",
+    };
+  }
+
+  if (code === 131031) {
+    return {
+      error: "WhatsApp Business Account Inactive or Payment Required (#131031)",
+      hint: "Meta requires a payment method attached to your WhatsApp Business Account to deliver live messages. Visit Business Settings > Payments and add a card.",
+    };
+  }
+
+  if (code === 131056) {
+    return {
+      error: "Phone Number Not Registered on Cloud API (#131056)",
+      hint: "The Phone Number ID is not yet registered or active on the WhatsApp Business Platform. Complete Step 5 (register phone number) in the Meta dashboard.",
+    };
+  }
+
+  if (code === 132000 || code === 132001) {
+    return {
+      error: "Template Name or Language Not Found (#132000)",
+      hint: "The specified message template does not exist or has not been approved in your WhatsApp Manager yet.",
+    };
+  }
+
+  return {
+    error: rawMsg,
+    hint: err?.error_user_msg || err?.error_data?.details || "Check your Meta Business Manager credentials.",
+  };
+}
+
 export async function POST(request: Request) {
   const startTime = Date.now();
   try {
     const body: SendWhatsAppRequest = await request.json();
-    const { phone, message, customerName, provider = "mock", config } = body;
+    const {
+      phone,
+      message,
+      customerName,
+      provider = "mock",
+      templateName,
+      templateLanguage,
+      templateComponents,
+      config,
+    } = body;
 
     if (!phone) {
       return NextResponse.json(
@@ -40,16 +105,18 @@ export async function POST(request: Request) {
       );
     }
 
-    if (!message || !message.trim()) {
+    const cleanMessage = (message || "").trim();
+    const isTemplate = Boolean(templateName && templateName.trim());
+    if (!isTemplate && !cleanMessage) {
       return NextResponse.json(
-        { success: false, error: "Message content cannot be empty." },
+        { success: false, error: "Message content or templateName is required." },
         { status: 400 }
       );
     }
 
     const formattedRecipient = `91${cleanPhone}`;
     const clickToChatUrl = `https://wa.me/${formattedRecipient}?text=${encodeURIComponent(
-      message.trim()
+      cleanMessage
     )}`;
 
     // 1. META WHATSAPP CLOUD API PROVIDER
@@ -73,16 +140,28 @@ export async function POST(request: Request) {
       }
 
       const metaUrl = `https://graph.facebook.com/v21.0/${phoneNumberId}/messages`;
-      const metaPayload = {
+      const metaPayload: any = {
         messaging_product: "whatsapp",
         recipient_type: "individual",
         to: formattedRecipient,
-        type: "text",
-        text: {
-          preview_url: true,
-          body: message.trim(),
-        },
       };
+
+      if (isTemplate) {
+        metaPayload.type = "template";
+        metaPayload.template = {
+          name: templateName?.trim(),
+          language: { code: templateLanguage?.trim() || "en_US" },
+          ...(templateComponents && templateComponents.length > 0
+            ? { components: templateComponents }
+            : {}),
+        };
+      } else {
+        metaPayload.type = "text";
+        metaPayload.text = {
+          preview_url: true,
+          body: (message || "").trim(),
+        };
+      }
 
       try {
         const metaRes = await fetch(metaUrl, {
@@ -98,13 +177,16 @@ export async function POST(request: Request) {
         const duration = Date.now() - startTime;
 
         if (!metaRes.ok) {
+          const { error: diagnosticError, hint: diagnosticHint } = parseMetaErrorMessage(
+            metaData,
+            metaRes.status
+          );
           return NextResponse.json(
             {
               success: false,
               provider: "meta",
-              error:
-                metaData?.error?.message ||
-                `Meta API returned status ${metaRes.status}`,
+              error: diagnosticError,
+              hint: diagnosticHint,
               details: metaData,
               durationMs: duration,
               clickToChatUrl,
@@ -122,7 +204,7 @@ export async function POST(request: Request) {
           phone: cleanPhone,
           recipient: `+91 ${cleanPhone}`,
           customerName: customerName || "Customer",
-          message: message.trim(),
+          message: (message || "").trim(),
           durationMs: duration,
           timestamp: new Date().toISOString(),
           responsePayload: metaData,
@@ -174,7 +256,7 @@ export async function POST(request: Request) {
             phone: cleanPhone,
             full_phone: formattedRecipient,
             customer_name: customerName || "Customer",
-            message: message.trim(),
+            message: (message || "").trim(),
             timestamp: new Date().toISOString(),
           }),
         });
@@ -204,7 +286,7 @@ export async function POST(request: Request) {
           phone: cleanPhone,
           recipient: `+91 ${cleanPhone}`,
           customerName: customerName || "Customer",
-          message: message.trim(),
+          message: cleanMessage,
           durationMs: duration,
           timestamp: new Date().toISOString(),
           responsePayload: webhookData || { status: "accepted" },
@@ -240,8 +322,8 @@ export async function POST(request: Request) {
       phone: cleanPhone,
       recipient: `+91 ${cleanPhone}`,
       customerName: customerName || "Customer",
-      message: message.trim(),
-      charCount: message.trim().length,
+      message: cleanMessage,
+      charCount: cleanMessage.length,
       durationMs: Date.now() - startTime,
       timestamp: new Date().toISOString(),
       note: "Dispatched in Simulator / Sandbox Mode. Switch to Meta Cloud API or Custom Gateway when your live credentials are ready.",
