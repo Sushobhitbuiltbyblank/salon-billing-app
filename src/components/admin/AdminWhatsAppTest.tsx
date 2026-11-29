@@ -901,181 +901,173 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
       {/* =========================================================================
           MODAL: API CREDENTIALS & PROVIDER CONFIGURATION
           ========================================================================= */}
-      <Dialog open={isConfigOpen} onOpenChange={setIsConfigOpen}>
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md">
-          <div className="relative w-full max-w-lg rounded-2xl bg-zinc-950 border border-zinc-800 p-5 space-y-4 shadow-2xl">
-            <DialogHeader>
-              <DialogTitle className="text-base font-bold text-white flex items-center gap-2">
-                <Sliders className="h-4 w-4 text-purple-400" />
-                WhatsApp API Provider Setup
-              </DialogTitle>
-              <DialogDescription className="text-xs text-zinc-400">
-                Configure your WhatsApp Business Cloud API or custom SMS gateway credentials.
-              </DialogDescription>
-            </DialogHeader>
+      <Dialog open={isConfigOpen} onOpenChange={setIsConfigOpen} maxWidth="lg">
+        <DialogHeader>
+          <DialogTitle className="text-base font-bold text-white flex items-center gap-2">
+            <Sliders className="h-4 w-4 text-purple-400" />
+            WhatsApp API Provider Setup
+          </DialogTitle>
+          <DialogDescription className="text-xs text-zinc-400">
+            Configure your WhatsApp Business Cloud API or custom SMS gateway credentials.
+          </DialogDescription>
+        </DialogHeader>
 
-            <div className="space-y-4 text-xs">
-              {/* PROVIDER PICKER */}
-              <div>
-                <label className="font-bold text-zinc-300 block mb-1.5">Choose Gateway / Provider</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { id: "mock", label: "Sandbox Simulator", sub: "Safe Testing" },
-                    { id: "meta", label: "Meta Cloud API", sub: "Official WhatsApp" },
-                    { id: "custom_webhook", label: "Custom Webhook", sub: "SMS / HTTP" },
-                  ].map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => setConfig({ ...config, provider: p.id as any })}
-                      className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                        config.provider === p.id
-                          ? "bg-purple-600/20 border-purple-500 text-white font-bold shadow-sm"
-                          : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:bg-zinc-850"
-                      }`}
-                    >
-                      <div className="text-xs">{p.label}</div>
-                      <div className="text-[10px] text-zinc-500">{p.sub}</div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* META PROVIDER FIELDS */}
-              {config.provider === "meta" && (
-                <div className="space-y-3 p-3 rounded-xl bg-zinc-900/80 border border-zinc-800">
-                  <div>
-                    <label className="text-[11px] font-semibold text-zinc-300 block mb-1">
-                      Phone Number ID *
-                    </label>
-                    <input
-                      type="text"
-                      value={config.phoneNumberId}
-                      onChange={(e) => setConfig({ ...config, phoneNumberId: e.target.value })}
-                      placeholder="e.g. 109827364512345"
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] font-semibold text-zinc-300 block mb-1">
-                      Permanent Access Token / API Key *
-                    </label>
-                    <input
-                      type="password"
-                      value={config.apiToken}
-                      onChange={(e) => setConfig({ ...config, apiToken: e.target.value })}
-                      placeholder="EAAGm0PX4ZC..."
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* CUSTOM WEBHOOK FIELDS */}
-              {config.provider === "custom_webhook" && (
-                <div className="space-y-3 p-3 rounded-xl bg-zinc-900/80 border border-zinc-800">
-                  <div>
-                    <label className="text-[11px] font-semibold text-zinc-300 block mb-1">
-                      Endpoint URL *
-                    </label>
-                    <input
-                      type="url"
-                      value={config.apiUrl}
-                      onChange={(e) => setConfig({ ...config, apiUrl: e.target.value })}
-                      placeholder="https://api.sms-gateway.com/v1/send"
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] font-semibold text-zinc-300 block mb-1">
-                      Bearer Token / API Secret
-                    </label>
-                    <input
-                      type="password"
-                      value={config.apiToken}
-                      onChange={(e) => setConfig({ ...config, apiToken: e.target.value })}
-                      placeholder="Bearer token if required"
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* SANDBOX MODE EXPLANATION */}
-              {config.provider === "mock" && (
-                <div className="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/30 text-emerald-200 space-y-1">
-                  <p className="font-bold flex items-center gap-1.5">
-                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-                    Sandbox / Simulator Mode Active
-                  </p>
-                  <p className="text-[11px] text-zinc-400 leading-relaxed">
-                    Test full request formatting, phone normalization, character count, and message delivery flows without spending WhatsApp message credits or needing live Meta API keys.
-                  </p>
-                </div>
-              )}
+        <div className="space-y-4 text-xs my-4">
+          {/* PROVIDER PICKER */}
+          <div>
+            <label className="font-bold text-zinc-300 block mb-1.5">Choose Gateway / Provider</label>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { id: "mock", label: "Sandbox Simulator", sub: "Safe Testing" },
+                { id: "meta", label: "Meta Cloud API", sub: "Official WhatsApp" },
+                { id: "custom_webhook", label: "Custom Webhook", sub: "SMS / HTTP" },
+              ].map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setConfig({ ...config, provider: p.id as any })}
+                  className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                    config.provider === p.id
+                      ? "bg-purple-600/20 border-purple-500 text-white font-bold shadow-sm"
+                      : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:bg-zinc-850"
+                  }`}
+                >
+                  <div className="text-xs">{p.label}</div>
+                  <div className="text-[10px] text-zinc-500">{p.sub}</div>
+                </button>
+              ))}
             </div>
-
-            <DialogFooter className="flex justify-end gap-2 pt-2 border-t border-zinc-800">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setIsConfigOpen(false)}
-                className="border-zinc-800 text-zinc-400 hover:text-white text-xs cursor-pointer"
-              >
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => {
-                  saveConfig(config);
-                  setIsConfigOpen(false);
-                }}
-                className="bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold cursor-pointer"
-              >
-                Save Settings
-              </Button>
-            </DialogFooter>
           </div>
+
+          {/* META PROVIDER FIELDS */}
+          {config.provider === "meta" && (
+            <div className="space-y-3 p-3 rounded-xl bg-zinc-950/80 border border-zinc-800">
+              <div>
+                <label className="text-[11px] font-semibold text-zinc-300 block mb-1">
+                  Phone Number ID *
+                </label>
+                <input
+                  type="text"
+                  value={config.phoneNumberId}
+                  onChange={(e) => setConfig({ ...config, phoneNumberId: e.target.value })}
+                  placeholder="e.g. 109827364512345"
+                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-zinc-300 block mb-1">
+                  Permanent Access Token / API Key *
+                </label>
+                <input
+                  type="password"
+                  value={config.apiToken}
+                  onChange={(e) => setConfig({ ...config, apiToken: e.target.value })}
+                  placeholder="EAAGm0PX4ZC..."
+                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* CUSTOM WEBHOOK FIELDS */}
+          {config.provider === "custom_webhook" && (
+            <div className="space-y-3 p-3 rounded-xl bg-zinc-950/80 border border-zinc-800">
+              <div>
+                <label className="text-[11px] font-semibold text-zinc-300 block mb-1">
+                  Endpoint URL *
+                </label>
+                <input
+                  type="url"
+                  value={config.apiUrl}
+                  onChange={(e) => setConfig({ ...config, apiUrl: e.target.value })}
+                  placeholder="https://api.sms-gateway.com/v1/send"
+                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-zinc-300 block mb-1">
+                  Bearer Token / API Secret
+                </label>
+                <input
+                  type="password"
+                  value={config.apiToken}
+                  onChange={(e) => setConfig({ ...config, apiToken: e.target.value })}
+                  placeholder="Bearer token if required"
+                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* SANDBOX MODE EXPLANATION */}
+          {config.provider === "mock" && (
+            <div className="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/30 text-emerald-200 space-y-1">
+              <p className="font-bold flex items-center gap-1.5">
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                Sandbox / Simulator Mode Active
+              </p>
+              <p className="text-[11px] text-zinc-400 leading-relaxed">
+                Test full request formatting, phone normalization, character count, and message delivery flows without spending WhatsApp message credits or needing live Meta API keys.
+              </p>
+            </div>
+          )}
         </div>
+
+        <DialogFooter className="flex justify-end gap-2 pt-3 border-t border-zinc-800">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setIsConfigOpen(false)}
+            className="border-zinc-800 text-zinc-400 hover:text-white text-xs cursor-pointer"
+          >
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => {
+              saveConfig(config);
+              setIsConfigOpen(false);
+            }}
+            className="bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold cursor-pointer"
+          >
+            Save Settings
+          </Button>
+        </DialogFooter>
       </Dialog>
 
       {/* =========================================================================
           MODAL: INSPECT RAW JSON PAYLOAD
           ========================================================================= */}
       {inspectLog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md">
-          <div className="relative w-full max-w-xl rounded-2xl bg-zinc-950 border border-zinc-800 p-5 space-y-3 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Terminal className="h-4 w-4 text-emerald-400" />
-                <h3 className="text-sm font-bold text-white">API Response Inspector</h3>
-              </div>
-              <button
-                onClick={() => setInspectLog(null)}
-                className="text-zinc-400 hover:text-white p-1 rounded-lg cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+        <Dialog
+          open={!!inspectLog}
+          onOpenChange={(open) => !open && setInspectLog(null)}
+          maxWidth="xl"
+        >
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-white flex items-center gap-2">
+              <Terminal className="h-4 w-4 text-emerald-400" />
+              API Response Inspector
+            </DialogTitle>
+          </DialogHeader>
 
-            <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3 max-h-[360px] overflow-auto">
-              <pre className="text-[11px] font-mono text-emerald-300 whitespace-pre-wrap leading-relaxed">
-                {JSON.stringify(inspectLog.responsePayload || inspectLog, null, 2)}
-              </pre>
-            </div>
-
-            <div className="flex justify-end pt-2 border-t border-zinc-800">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setInspectLog(null)}
-                className="border-zinc-800 text-zinc-300 text-xs cursor-pointer"
-              >
-                Close
-              </Button>
-            </div>
+          <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-3 max-h-[360px] overflow-auto my-3">
+            <pre className="text-[11px] font-mono text-emerald-300 whitespace-pre-wrap leading-relaxed">
+              {JSON.stringify(inspectLog.responsePayload || inspectLog, null, 2)}
+            </pre>
           </div>
-        </div>
+
+          <DialogFooter className="flex justify-end pt-3 border-t border-zinc-800">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setInspectLog(null)}
+              className="border-zinc-800 text-zinc-300 text-xs cursor-pointer"
+            >
+              Close
+            </Button>
+          </DialogFooter>
+        </Dialog>
       )}
     </div>
   );
