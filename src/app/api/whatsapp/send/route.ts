@@ -52,6 +52,13 @@ function parseMetaErrorMessage(metaData: any, status: number): { error: string; 
     };
   }
 
+  if (code === 131037) {
+    return {
+      error: "WhatsApp Display Name Needs Approval (#131037)",
+      hint: "Your registered phone number's Display Name is pending approval or needs review by Meta. Visit WhatsApp Manager > Phone Numbers to check your Display Name status. Once Meta approves the name (typically within 15 mins to a few hours), live messaging unlocks automatically.",
+    };
+  }
+
   if (code === 131056) {
     return {
       error: "Phone Number Not Registered on Cloud API (#131056)",
