@@ -38,6 +38,8 @@ import {
   Sliders,
   Terminal,
   Zap,
+  Plus,
+  Trash2,
 } from "lucide-react";
 
 export interface WhatsAppApiConfig {
@@ -111,6 +113,12 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
   // Logs History State
   const [logs, setLogs] = useState<MessageLogEntry[]>([]);
   const [inspectLog, setInspectLog] = useState<MessageLogEntry | null>(null);
+
+  // Template Sending Mode State
+  const [sendMode, setSendMode] = useState<"text" | "template">("text");
+  const [templateName, setTemplateName] = useState("");
+  const [templateLanguage, setTemplateLanguage] = useState("en_US");
+  const [templateVariables, setTemplateVariables] = useState<string[]>(["{{name}}"]);
 
   const messageTextareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -278,8 +286,12 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
       alert("Please select a customer or enter a valid 10-digit mobile number.");
       return;
     }
-    if (!resolvedMessage.trim()) {
+    if (sendMode === "text" && !resolvedMessage.trim()) {
       alert("Please enter message content.");
+      return;
+    }
+    if (sendMode === "template" && !templateName.trim()) {
+      alert("Please enter the approved Meta template name (e.g. 'hello_world' or your custom template name).");
       return;
     }
 
@@ -287,20 +299,52 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
     setLastResult(null);
 
     try {
+      const components: any[] = [];
+      const cleanVars = templateVariables.map((v) => v.trim()).filter(Boolean);
+      if (sendMode === "template" && cleanVars.length > 0) {
+        components.push({
+          type: "body",
+          parameters: cleanVars.map((val) => ({
+            type: "text",
+            text: val
+              .replace(/{{name}}/g, activeRecipient.name || "Customer")
+              .replace(/{{salon_name}}/g, settings.salon_name || "Belezia Salon")
+              .replace(/{{phone}}/g, activeRecipient.phone),
+          })),
+        });
+      }
+
+      const logMsgText =
+        sendMode === "template"
+          ? `[Meta Template: ${templateName.trim()} (${templateLanguage})]`
+          : resolvedMessage;
+
+      const payload: any = {
+        phone: activeRecipient.phone,
+        customerName: activeRecipient.name,
+        provider: config.provider,
+        config: {
+          apiToken: config.apiToken,
+          phoneNumberId: config.phoneNumberId,
+          apiUrl: config.apiUrl,
+        },
+      };
+
+      if (sendMode === "template") {
+        payload.templateName = templateName.trim();
+        payload.templateLanguage = templateLanguage.trim() || "en_US";
+        if (components.length > 0) {
+          payload.templateComponents = components;
+        }
+        payload.message = logMsgText;
+      } else {
+        payload.message = resolvedMessage;
+      }
+
       const res = await fetch("/api/whatsapp/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          phone: activeRecipient.phone,
-          customerName: activeRecipient.name,
-          message: resolvedMessage,
-          provider: config.provider,
-          config: {
-            apiToken: config.apiToken,
-            phoneNumberId: config.phoneNumberId,
-            apiUrl: config.apiUrl,
-          },
-        }),
+        body: JSON.stringify(payload),
       });
 
       const data = await res.json();
@@ -308,7 +352,10 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
       if (res.ok && data.success) {
         setLastResult({
           success: true,
-          message: `Message dispatched successfully to +91 ${activeRecipient.phone}`,
+          message:
+            sendMode === "template"
+              ? `Template '${templateName.trim()}' dispatched successfully to +91 ${activeRecipient.phone}`
+              : `Message dispatched successfully to +91 ${activeRecipient.phone}`,
           messageId: data.messageId,
           durationMs: data.durationMs,
           clickToChatUrl: data.clickToChatUrl,
@@ -320,7 +367,7 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
           timestamp: new Date().toISOString(),
           phone: activeRecipient.phone,
           customerName: activeRecipient.name,
-          message: resolvedMessage,
+          message: logMsgText,
           provider: config.provider,
           mode: data.mode || (config.provider === "mock" ? "sandbox" : "live"),
           status: "success",
@@ -343,7 +390,7 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
           timestamp: new Date().toISOString(),
           phone: activeRecipient.phone,
           customerName: activeRecipient.name,
-          message: resolvedMessage,
+          message: logMsgText,
           provider: config.provider,
           mode: config.provider === "mock" ? "sandbox" : "live",
           status: "error",
@@ -638,70 +685,269 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
             ========================================================================= */}
         <div className="lg:col-span-7 space-y-4">
           <Card className="bg-zinc-900/90 border-zinc-800 p-4 sm:p-5 rounded-2xl shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <FileText className="h-4 w-4 text-purple-400" />
                 <h2 className="text-sm font-bold text-white">2. Message Editor</h2>
               </div>
-              <span className="text-[11px] font-mono text-zinc-400">
-                {messageText.length} characters
-              </span>
-            </div>
 
-            {/* VARIABLE INSERT TAGS */}
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <span className="text-[10px] text-zinc-500 uppercase font-bold mr-1">Insert Tags:</span>
-              {[
-                { tag: "{{name}}", label: "Client Name" },
-                { tag: "{{phone}}", label: "Phone" },
-                { tag: "{{salon_name}}", label: "Salon Name" },
-                { tag: "{{date}}", label: "Today's Date" },
-              ].map((item) => (
+              {/* MODE SWITCHER */}
+              <div className="flex items-center gap-1 p-1 bg-zinc-950 border border-zinc-800 rounded-xl">
                 <button
-                  key={item.tag}
                   type="button"
-                  onClick={() => insertTag(item.tag)}
-                  className="px-2 py-0.5 rounded-md bg-zinc-800 hover:bg-purple-600/30 text-purple-300 border border-zinc-700 hover:border-purple-500/40 text-[10px] font-mono transition-all cursor-pointer"
+                  onClick={() => setSendMode("text")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                    sendMode === "text"
+                      ? "bg-purple-600 text-white shadow-sm"
+                      : "text-zinc-400 hover:text-white"
+                  }`}
                 >
-                  +{item.tag}
+                  Free-Form Text
                 </button>
-              ))}
-            </div>
-
-            {/* TEXTAREA INPUT */}
-            <div>
-              <textarea
-                ref={messageTextareaRef}
-                rows={7}
-                value={messageText}
-                onChange={(e) => setMessageText(e.target.value)}
-                placeholder="Write message text here... Supports WhatsApp formatting like *bold*, _italics_, ~strikethrough~"
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-3.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500 font-sans leading-relaxed resize-y"
-              />
-              <p className="text-[10px] text-zinc-500 mt-1">
-                Tip: Use <code className="text-purple-300">*bold*</code> for bold, <code className="text-purple-300">_italics_</code> for italics, and line breaks for clean paragraphing.
-              </p>
-            </div>
-
-            {/* LIVE WHATSAPP CHAT BUBBLE PREVIEW */}
-            <div className="rounded-2xl bg-[#0b141a] border border-zinc-800 p-3.5 shadow-inner">
-              <div className="flex items-center justify-between pb-2 mb-2 border-b border-zinc-800/80 text-[10px] text-zinc-400">
-                <div className="flex items-center gap-1.5 font-bold text-zinc-300">
-                  <div className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span>WhatsApp Live Phone Preview</span>
-                </div>
-                <span>To: {activeRecipient?.displayPhone || "Client"}</span>
-              </div>
-
-              {/* CHAT BUBBLE */}
-              <div className="max-w-[92%] ml-auto bg-[#005c4b] text-[#e9edef] rounded-2xl rounded-tr-sm p-3 text-xs shadow-md leading-relaxed whitespace-pre-wrap select-text">
-                {resolvedMessage || <span className="text-zinc-400 italic">Message preview will appear here...</span>}
-                <div className="text-[9px] text-[#8696a0] text-right mt-1.5 flex items-center justify-end gap-1">
-                  <span>{new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
-                  <span className="text-[#53bdeb] font-bold">✓✓</span>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setSendMode("template")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+                    sendMode === "template"
+                      ? "bg-purple-600 text-white shadow-sm"
+                      : "text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  <Sparkles className="h-3 w-3 text-amber-300" />
+                  Meta Approved Template
+                </button>
               </div>
             </div>
+
+            {/* SEND MODE = TEXT */}
+            {sendMode === "text" && (
+              <>
+                {/* VARIABLE INSERT TAGS */}
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="text-[10px] text-zinc-500 uppercase font-bold mr-1">Insert Tags:</span>
+                  {[
+                    { tag: "{{name}}", label: "Client Name" },
+                    { tag: "{{phone}}", label: "Phone" },
+                    { tag: "{{salon_name}}", label: "Salon Name" },
+                    { tag: "{{date}}", label: "Today's Date" },
+                  ].map((item) => (
+                    <button
+                      key={item.tag}
+                      type="button"
+                      onClick={() => insertTag(item.tag)}
+                      className="px-2 py-0.5 rounded-md bg-zinc-800 hover:bg-purple-600/30 text-purple-300 border border-zinc-700 hover:border-purple-500/40 text-[10px] font-mono transition-all cursor-pointer"
+                    >
+                      +{item.tag}
+                    </button>
+                  ))}
+                </div>
+
+                {/* TEXTAREA INPUT */}
+                <div>
+                  <textarea
+                    ref={messageTextareaRef}
+                    rows={7}
+                    value={messageText}
+                    onChange={(e) => setMessageText(e.target.value)}
+                    placeholder="Write message text here... Supports WhatsApp formatting like *bold*, _italics_, ~strikethrough~"
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-3.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500 font-sans leading-relaxed resize-y"
+                  />
+                  <p className="text-[10px] text-zinc-500 mt-1">
+                    Tip: Free-form text can only be sent to users who messaged your number in the last 24h. For outbound offers, switch to <strong>Approved Template</strong>.
+                  </p>
+                </div>
+
+                {/* LIVE WHATSAPP CHAT BUBBLE PREVIEW */}
+                <div className="rounded-2xl bg-[#0b141a] border border-zinc-800 p-3.5 shadow-inner">
+                  <div className="flex items-center justify-between pb-2 mb-2 border-b border-zinc-800/80 text-[10px] text-zinc-400">
+                    <div className="flex items-center gap-1.5 font-bold text-zinc-300">
+                      <div className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                      <span>WhatsApp Live Phone Preview</span>
+                    </div>
+                    <span>To: {activeRecipient?.displayPhone || "Client"}</span>
+                  </div>
+
+                  <div className="max-w-[92%] ml-auto bg-[#005c4b] text-[#e9edef] rounded-2xl rounded-tr-sm p-3 text-xs shadow-md leading-relaxed whitespace-pre-wrap select-text">
+                    {resolvedMessage || <span className="text-zinc-400 italic">Message preview will appear here...</span>}
+                    <div className="text-[9px] text-[#8696a0] text-right mt-1.5 flex items-center justify-end gap-1">
+                      <span>{new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+                      <span className="text-[#53bdeb] font-bold">✓✓</span>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* SEND MODE = TEMPLATE */}
+            {sendMode === "template" && (
+              <div className="space-y-4">
+                <div className="p-3 rounded-xl bg-purple-950/40 border border-purple-500/30 text-purple-200 text-xs flex items-start gap-2.5">
+                  <ShieldCheck className="h-4 w-4 text-purple-400 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold">Official Meta Approved Template Dispatch</p>
+                    <p className="text-[11px] text-zinc-400 mt-0.5">
+                      Approved marketing/utility templates bypass the 24-hour customer window and can be sent anytime.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2 space-y-1">
+                    <label className="text-[11px] font-bold text-zinc-300 block">
+                      Template Name (Exact lowercase name in Meta)*
+                    </label>
+                    <input
+                      type="text"
+                      value={templateName}
+                      onChange={(e) => setTemplateName(e.target.value.toLowerCase().trim())}
+                      placeholder="e.g. special_offer or hello_world"
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500"
+                    />
+                    <div className="flex gap-1.5 mt-1">
+                      <span className="text-[10px] text-zinc-500">Quick fill:</span>
+                      {["hello_world", "special_offer", "salon_invitation"].map((tpl) => (
+                        <button
+                          key={tpl}
+                          type="button"
+                          onClick={() => setTemplateName(tpl)}
+                          className="text-[10px] font-mono text-purple-400 hover:text-purple-300 underline cursor-pointer"
+                        >
+                          {tpl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-zinc-300 block">
+                      Language Code*
+                    </label>
+                    <select
+                      value={templateLanguage}
+                      onChange={(e) => setTemplateLanguage(e.target.value)}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500 cursor-pointer"
+                    >
+                      <option value="en_US">en_US (English US)</option>
+                      <option value="en">en (English)</option>
+                      <option value="hi">hi (Hindi)</option>
+                      <option value="en_GB">en_GB (English UK)</option>
+                    </select>
+                    <p className="text-[10px] text-zinc-500">Must match template creation language.</p>
+                  </div>
+                </div>
+
+                {/* TEMPLATE BODY PARAMETERS / VARIABLES */}
+                <div className="space-y-2 pt-2 border-t border-zinc-800/80">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-bold text-zinc-300 flex items-center gap-1.5">
+                      <span>Body Parameters (Variables &#123;&#123;1&#125;&#125;, &#123;&#123;2&#125;&#125;...)</span>
+                      <span className="text-[10px] font-normal text-zinc-500">Optional if template has no variables</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setTemplateVariables([...templateVariables, ""])}
+                      className="inline-flex items-center gap-1 text-[11px] text-purple-400 hover:text-purple-300 font-bold cursor-pointer"
+                    >
+                      <Plus className="h-3 w-3" />
+                      Add Variable
+                    </button>
+                  </div>
+
+                  {templateVariables.length === 0 ? (
+                    <p className="text-xs text-zinc-500 italic p-3 rounded-lg bg-zinc-950/60 border border-zinc-850">
+                      No variables defined. Template will be sent without body parameters (e.g. hello_world).
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {templateVariables.map((val, idx) => (
+                        <div key={idx} className="flex items-center gap-2">
+                          <span className="w-12 text-[11px] font-mono font-bold text-amber-400 shrink-0">
+                            &#123;&#123;{idx + 1}&#125;&#125; =
+                          </span>
+                          <input
+                            type="text"
+                            value={val}
+                            onChange={(e) => {
+                              const updated = [...templateVariables];
+                              updated[idx] = e.target.value;
+                              setTemplateVariables(updated);
+                            }}
+                            placeholder={`Value for {{${idx + 1}}} (e.g. {{name}} or Free De-Tan)`}
+                            className="flex-1 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500 font-mono"
+                          />
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const updated = [...templateVariables];
+                                updated[idx] = updated[idx] ? `${updated[idx]} {{name}}` : "{{name}}";
+                                setTemplateVariables(updated);
+                              }}
+                              className="px-1.5 py-1 text-[10px] bg-zinc-800 text-purple-300 rounded hover:bg-zinc-750 cursor-pointer"
+                              title="Insert customer name"
+                            >
+                              +Name
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const updated = templateVariables.filter((_, i) => i !== idx);
+                                setTemplateVariables(updated);
+                              }}
+                              className="p-1.5 text-zinc-500 hover:text-rose-400 rounded cursor-pointer"
+                              title="Delete variable"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* TEMPLATE PAYLOAD PREVIEW */}
+                <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-3 space-y-1.5 text-xs">
+                  <div className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">
+                    Dispatched Meta Graph API Payload Preview
+                  </div>
+                  <pre className="text-[11px] font-mono text-emerald-400 overflow-x-auto whitespace-pre-wrap leading-relaxed">
+{JSON.stringify(
+  {
+    messaging_product: "whatsapp",
+    recipient_type: "individual",
+    to: `91${activeRecipient?.phone || "XXXXXXXXXX"}`,
+    type: "template",
+    template: {
+      name: templateName || "<template_name>",
+      language: { code: templateLanguage },
+      ...(templateVariables.filter((v) => v.trim()).length > 0
+        ? {
+            components: [
+              {
+                type: "body",
+                parameters: templateVariables
+                  .filter((v) => v.trim())
+                  .map((val) => ({
+                    type: "text",
+                    text: val
+                      .replace(/{{name}}/g, activeRecipient?.name || "Customer")
+                      .replace(/{{salon_name}}/g, settings.salon_name || "Belezia Salon")
+                      .replace(/{{phone}}/g, activeRecipient?.phone || ""),
+                  })),
+              },
+            ],
+          }
+        : {}),
+    },
+  },
+  null,
+  2
+)}
+                  </pre>
+                </div>
+              </div>
+            )}
 
             {/* DISPATCH ACTION BAR */}
             <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-3">
@@ -710,6 +956,11 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
                 <span className="font-bold text-white capitalize">
                   {config.provider === "mock" ? "Sandbox Simulator" : config.provider}
                 </span>
+                {sendMode === "template" && (
+                  <span className="ml-2 px-2 py-0.5 rounded text-[10px] font-semibold bg-purple-900/60 text-purple-300 border border-purple-500/30">
+                    Template Mode
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -732,18 +983,26 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
                 {/* MAIN SEND VIA API BUTTON */}
                 <Button
                   onClick={handleSendMessage}
-                  disabled={isSending || !activeRecipient?.phone || !resolvedMessage.trim()}
+                  disabled={
+                    isSending ||
+                    !activeRecipient?.phone ||
+                    (sendMode === "text" ? !resolvedMessage.trim() : !templateName.trim())
+                  }
                   className="flex-1 sm:flex-initial px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500 text-white text-xs font-bold shadow-lg shadow-emerald-600/30 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isSending ? (
                     <>
                       <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                      <span>Sending API Call...</span>
+                      <span>Sending...</span>
                     </>
                   ) : (
                     <>
                       <Send className="h-3.5 w-3.5" />
-                      <span>Trigger API Send</span>
+                      <span>
+                        {sendMode === "template"
+                          ? `Dispatch Template (${templateName || "..."})`
+                          : "Send Message Now"}
+                      </span>
                     </>
                   )}
                 </Button>
