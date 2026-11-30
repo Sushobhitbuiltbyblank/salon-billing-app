@@ -88,6 +88,13 @@ function parseMetaErrorMessage(metaData: any, status: number): { error: string; 
   }
 
   if (code === 132000 || code === 132001) {
+    const details = err?.error_data?.details || "";
+    if (details.includes("localizable_params") || rawMsg.includes("parameters does not match")) {
+      return {
+        error: "Template Parameter Count Mismatch (#132000)",
+        hint: `Meta error: ${details}. Your approved template in WhatsApp Manager does not have this number of variable placeholders (e.g. expected 0 params, but 1 was sent). Remove all variables under Body Parameters to send as a static template.`,
+      };
+    }
     return {
       error: "Template Name or Language Not Found (#132000)",
       hint: "The specified message template does not exist or has not been approved in your WhatsApp Manager yet.",

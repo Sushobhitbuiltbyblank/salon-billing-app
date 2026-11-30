@@ -118,7 +118,7 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
   const [sendMode, setSendMode] = useState<"text" | "template">("text");
   const [templateName, setTemplateName] = useState("");
   const [templateLanguage, setTemplateLanguage] = useState("en_US");
-  const [templateVariables, setTemplateVariables] = useState<string[]>(["{{name}}"]);
+  const [templateVariables, setTemplateVariables] = useState<string[]>([]);
 
   const messageTextareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -829,24 +829,45 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
                 {/* TEMPLATE BODY PARAMETERS / VARIABLES */}
                 <div className="space-y-2 pt-2 border-t border-zinc-800/80">
                   <div className="flex items-center justify-between">
-                    <label className="text-[11px] font-bold text-zinc-300 flex items-center gap-1.5">
-                      <span>Body Parameters (Variables &#123;&#123;1&#125;&#125;, &#123;&#123;2&#125;&#125;...)</span>
-                      <span className="text-[10px] font-normal text-zinc-500">Optional if template has no variables</span>
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setTemplateVariables([...templateVariables, ""])}
-                      className="inline-flex items-center gap-1 text-[11px] text-purple-400 hover:text-purple-300 font-bold cursor-pointer"
-                    >
-                      <Plus className="h-3 w-3" />
-                      Add Variable
-                    </button>
+                    <div>
+                      <label className="text-[11px] font-bold text-zinc-300 flex items-center gap-1.5">
+                        <span>Body Parameters (Variables &#123;&#123;1&#125;&#125;, &#123;&#123;2&#125;&#125;...)</span>
+                      </label>
+                      <span className="text-[10px] text-zinc-500">
+                        {templateVariables.length === 0
+                          ? "0 parameters will be sent (for static templates without variables)"
+                          : `${templateVariables.length} parameter${templateVariables.length > 1 ? "s" : ""} will be sent`}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {templateVariables.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setTemplateVariables([])}
+                          className="px-2 py-0.5 rounded text-[10px] font-semibold bg-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
+                        >
+                          Clear (0 Params)
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setTemplateVariables([...templateVariables, ""])}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-600/20 text-purple-300 border border-purple-500/30 text-[11px] font-bold hover:bg-purple-600/30 cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" />
+                        Add Variable
+                      </button>
+                    </div>
                   </div>
 
                   {templateVariables.length === 0 ? (
-                    <p className="text-xs text-zinc-500 italic p-3 rounded-lg bg-zinc-950/60 border border-zinc-850">
-                      No variables defined. Template will be sent without body parameters (e.g. hello_world).
-                    </p>
+                    <div className="p-3 rounded-xl bg-emerald-950/20 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                      <span>
+                        <strong>Zero Variables Selected:</strong> Perfect for static templates with no <code className="bg-emerald-950 px-1 py-0.5 rounded">&#123;&#123;1&#125;&#125;</code> placeholders. Meta expects exactly 0 params.
+                      </span>
+                    </div>
                   ) : (
                     <div className="space-y-2">
                       {templateVariables.map((val, idx) => (
