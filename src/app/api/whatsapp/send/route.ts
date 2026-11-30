@@ -66,6 +66,13 @@ function parseMetaErrorMessage(metaData: any, status: number): { error: string; 
     };
   }
 
+  if (code === 131058) {
+    return {
+      error: "Hello World Template Restricted to Meta Test Numbers (#131058)",
+      hint: "Meta does not allow the sample 'hello_world' template to be sent from real registered business numbers. Since you are using your live salon phone number, you must enter the exact name of one of your own approved custom templates from WhatsApp Manager > Message Templates.",
+    };
+  }
+
   if (code === 132000 || code === 132001) {
     return {
       error: "Template Name or Language Not Found (#132000)",

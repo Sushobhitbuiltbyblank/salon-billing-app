@@ -800,22 +800,12 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
                       type="text"
                       value={templateName}
                       onChange={(e) => setTemplateName(e.target.value.toLowerCase().trim())}
-                      placeholder="e.g. special_offer or hello_world"
+                      placeholder="Enter your approved template name (e.g. belezia_special_offer)"
                       className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500"
                     />
-                    <div className="flex gap-1.5 mt-1">
-                      <span className="text-[10px] text-zinc-500">Quick fill:</span>
-                      {["hello_world", "special_offer", "salon_invitation"].map((tpl) => (
-                        <button
-                          key={tpl}
-                          type="button"
-                          onClick={() => setTemplateName(tpl)}
-                          className="text-[10px] font-mono text-purple-400 hover:text-purple-300 underline cursor-pointer"
-                        >
-                          {tpl}
-                        </button>
-                      ))}
-                    </div>
+                    <p className="text-[10px] text-zinc-500 mt-1">
+                      ⚠️ <strong>Note:</strong> Do not use <code className="text-zinc-400">hello_world</code> on real phone numbers. Meta requires your own custom approved template name from WhatsApp Manager.
+                    </p>
                   </div>
 
                   <div className="space-y-1">
