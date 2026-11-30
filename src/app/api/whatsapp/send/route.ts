@@ -73,6 +73,20 @@ function parseMetaErrorMessage(metaData: any, status: number): { error: string; 
     };
   }
 
+  if (code === 131062) {
+    return {
+      error: "BSUID Recipient Not Supported for This Message (#131062)",
+      hint: "Business-scoped User ID (BSUID) recipients cannot be used with dynamic pricing (bid_spec) or authentication templates. Please provide the recipient's 10-digit mobile phone number instead.",
+    };
+  }
+
+  if (code === 131063) {
+    return {
+      error: "Marketing Templates Disabled for /messages Endpoint (#131063)",
+      hint: "Your WhatsApp Business Account has migrated to the Marketing Messages API. Outbound marketing templates must be routed to the /marketing_messages endpoint. The API will automatically attempt fallback.",
+    };
+  }
+
   if (code === 132000 || code === 132001) {
     return {
       error: "Template Name or Language Not Found (#132000)",
@@ -189,6 +203,40 @@ export async function POST(request: Request) {
 
         const metaData = await metaRes.json();
         const duration = Date.now() - startTime;
+
+        // Auto-fallback: If Cloud API /messages rejected marketing template with #131063, route to /marketing_messages
+        if (!metaRes.ok && metaData?.error?.code === 131063 && isTemplate) {
+          try {
+            const mmUrl = `https://graph.facebook.com/v21.0/${phoneNumberId}/marketing_messages`;
+            const mmRes = await fetch(mmUrl, {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${apiToken}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify(metaPayload),
+            });
+            const mmData = await mmRes.json();
+            if (mmRes.ok) {
+              const messageId = mmData?.messages?.[0]?.id || `wamid.${Date.now()}`;
+              return NextResponse.json({
+                success: true,
+                provider: "meta",
+                endpoint: "marketing_messages",
+                mode: "live",
+                messageId,
+                phone: cleanPhone,
+                recipient: `+91 ${cleanPhone}`,
+                customerName: customerName || "Customer",
+                message: (message || "").trim(),
+                durationMs: Date.now() - startTime,
+                timestamp: new Date().toISOString(),
+                responsePayload: mmData,
+                clickToChatUrl,
+              });
+            }
+          } catch {}
+        }
 
         if (!metaRes.ok) {
           const { error: diagnosticError, hint: diagnosticHint } = parseMetaErrorMessage(

@@ -80,6 +80,8 @@ export async function POST(request: NextRequest) {
                 messageId: st.id,
                 recipientId: st.recipient_id,
                 status: st.status,
+                pricingCategory: st.pricing?.category,
+                conversationOrigin: st.conversation?.origin?.type,
                 timestamp: st.timestamp,
               });
             }
