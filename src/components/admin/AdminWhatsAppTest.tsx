@@ -120,6 +120,31 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
   const [templateLanguage, setTemplateLanguage] = useState("en_US");
   const [templateVariables, setTemplateVariables] = useState<string[]>([]);
 
+  // Meta Phone Number Status & Registration Diagnostics State
+  const [isCheckingStatus, setIsCheckingStatus] = useState(false);
+  const [phoneStatusData, setPhoneStatusData] = useState<{
+    success: boolean;
+    data?: {
+      id?: string;
+      display_phone_number?: string;
+      verified_name?: string;
+      name_status?: string;
+      code_verification_status?: string;
+      quality_rating?: string;
+      status?: string;
+    };
+    error?: string;
+    hint?: string;
+  } | null>(null);
+  const [registerPin, setRegisterPin] = useState("");
+  const [isRegistering, setIsRegistering] = useState(false);
+  const [registerResult, setRegisterResult] = useState<{
+    success: boolean;
+    message?: string;
+    error?: string;
+    hint?: string;
+  } | null>(null);
+
   const messageTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Load saved config & logs on mount
@@ -418,6 +443,68 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
       });
     } finally {
       setIsSending(false);
+    }
+  };
+
+  const handleCheckPhoneStatus = async () => {
+    setIsCheckingStatus(true);
+    setPhoneStatusData(null);
+    try {
+      const res = await fetch("/api/whatsapp/status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "check",
+          phoneNumberId: config.phoneNumberId,
+          apiToken: config.apiToken,
+        }),
+      });
+      const data = await res.json();
+      setPhoneStatusData(data);
+    } catch (err: any) {
+      setPhoneStatusData({
+        success: false,
+        error: err?.message || "Network error checking Meta status",
+      });
+    } finally {
+      setIsCheckingStatus(false);
+    }
+  };
+
+  const handleRegisterPhoneNumber = async () => {
+    if (!/^\d{6}$/.test(registerPin.trim())) {
+      setRegisterResult({
+        success: false,
+        error: "Please enter a valid 6-digit numeric PIN.",
+      });
+      return;
+    }
+    setIsRegistering(true);
+    setRegisterResult(null);
+    try {
+      const res = await fetch("/api/whatsapp/status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "register",
+          phoneNumberId: config.phoneNumberId,
+          apiToken: config.apiToken,
+          pin: registerPin.trim(),
+        }),
+      });
+      const data = await res.json();
+      setRegisterResult(data);
+      if (data.success) {
+        // Refresh status automatically to confirm updated certificate / connection state
+        handleCheckPhoneStatus();
+      }
+    } catch (err: any) {
+      setRegisterResult({
+        success: false,
+        error: err?.message || "Network error during phone registration",
+      });
+    } finally {
+      setIsRegistering(false);
     }
   };
 
@@ -1040,8 +1127,24 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
                       {lastResult.success ? lastResult.message : lastResult.error}
                     </p>
                     {!lastResult.success && (lastResult as any).hint && (
-                      <div className="mt-2 p-2.5 rounded-lg bg-black/50 border border-rose-500/30 text-rose-300 text-[11px] leading-relaxed">
-                        <span className="font-extrabold text-amber-300">💡 Root Cause & Solution:</span> {(lastResult as any).hint}
+                      <div className="mt-2 p-2.5 rounded-lg bg-black/50 border border-rose-500/30 text-rose-300 text-[11px] leading-relaxed space-y-2">
+                        <div>
+                          <span className="font-extrabold text-amber-300">💡 Root Cause & Solution:</span> {(lastResult as any).hint}
+                        </div>
+                        {(lastResult.error?.includes("131037") ||
+                          JSON.stringify(lastResult.responsePayload || "").includes("131037")) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsConfigOpen(true);
+                              handleCheckPhoneStatus();
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-bold transition-all cursor-pointer"
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            <span>Check Display Name Status & Sync Certificate →</span>
+                          </button>
+                        )}
                       </div>
                     )}
                     {lastResult.messageId && (
@@ -1235,6 +1338,150 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
                   placeholder="EAAGm0PX4ZC..."
                   className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500"
                 />
+              </div>
+
+              {/* PART 1: DISPLAY NAME STATUS CHECK & CERTIFICATE REGISTRATION */}
+              <div className="pt-3 mt-3 border-t border-zinc-800 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[11px] font-bold text-purple-300 flex items-center gap-1.5">
+                      <ShieldCheck className="h-3.5 w-3.5 text-purple-400" />
+                      <span>Verify Status &amp; Bind Approved Certificate (#131037 Fix)</span>
+                    </p>
+                    <p className="text-[10px] text-zinc-400 mt-0.5">
+                      Check if Meta sees your Display Name as Approved, then run Registration to sync the certificate.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={isCheckingStatus}
+                    onClick={handleCheckPhoneStatus}
+                    className="shrink-0 border-purple-500/40 bg-purple-950/30 hover:bg-purple-900/50 text-purple-200 text-[11px] font-bold h-7 cursor-pointer"
+                  >
+                    {isCheckingStatus ? (
+                      <>
+                        <RefreshCw className="h-3 w-3 animate-spin mr-1" />
+                        Checking...
+                      </>
+                    ) : (
+                      "1. Check Status"
+                    )}
+                  </Button>
+                </div>
+
+                {/* Live Phone Number Status Output */}
+                {phoneStatusData && (
+                  <div
+                    className={`p-2.5 rounded-lg border text-[11px] space-y-1.5 ${
+                      phoneStatusData.success
+                        ? "bg-zinc-900 border-zinc-700 text-zinc-200"
+                        : "bg-rose-950/40 border-rose-500/40 text-rose-200"
+                    }`}
+                  >
+                    {phoneStatusData.success && phoneStatusData.data ? (
+                      <>
+                        <div className="grid grid-cols-2 gap-1.5 font-mono text-[10px]">
+                          <div>
+                            <span className="text-zinc-500 block">Phone Number</span>
+                            <span className="font-bold text-white">
+                              {phoneStatusData.data.display_phone_number || "N/A"}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-zinc-500 block">Verified Name</span>
+                            <span className="font-bold text-white">
+                              {phoneStatusData.data.verified_name || "N/A"}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-zinc-500 block">Name Status</span>
+                            <span
+                              className={`font-bold ${
+                                phoneStatusData.data.name_status === "APPROVED" ||
+                                phoneStatusData.data.name_status === "AVAILABLE_WITHOUT_REVIEW"
+                                  ? "text-emerald-400"
+                                  : "text-amber-300"
+                              }`}
+                            >
+                              {phoneStatusData.data.name_status || "UNKNOWN"}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-zinc-500 block">Connection / Verification</span>
+                            <span className="font-bold text-zinc-200">
+                              {phoneStatusData.data.status || "—"} / {phoneStatusData.data.code_verification_status || "—"}
+                            </span>
+                          </div>
+                        </div>
+                        {phoneStatusData.data.display_phone_number?.includes("1555") ||
+                        phoneStatusData.data.display_phone_number?.includes("1 555") ? (
+                          <p className="text-[10px] text-amber-300 bg-amber-950/40 border border-amber-500/30 p-1.5 rounded">
+                            ⚠️ This Phone Number ID is Meta&apos;s +1 555 test number, not your real salon number. Select your real salon Phone Number ID from Meta API Setup Step 1.
+                          </p>
+                        ) : null}
+                      </>
+                    ) : (
+                      <div>
+                        <p className="font-bold">{phoneStatusData.error}</p>
+                        {phoneStatusData.hint && (
+                          <p className="text-[10px] text-rose-300 mt-0.5">{phoneStatusData.hint}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Step 2: 6-digit PIN Register */}
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-semibold text-zinc-400 block">
+                    2. Sync Certificate via Cloud API Register (6-Digit Two-Step Verification PIN)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={registerPin}
+                      onChange={(e) => setRegisterPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                      placeholder="6-digit PIN (e.g. 123456)"
+                      className="flex-1 bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={isRegistering || registerPin.length !== 6}
+                      onClick={handleRegisterPhoneNumber}
+                      className="bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold h-8 px-3 cursor-pointer disabled:opacity-50"
+                    >
+                      {isRegistering ? (
+                        <>
+                          <RefreshCw className="h-3 w-3 animate-spin mr-1" />
+                          Syncing...
+                        </>
+                      ) : (
+                        "Register & Sync"
+                      )}
+                    </Button>
+                  </div>
+                  {registerResult && (
+                    <div
+                      className={`p-2 rounded-lg border text-[11px] ${
+                        registerResult.success
+                          ? "bg-emerald-950/40 border-emerald-500/40 text-emerald-300"
+                          : "bg-rose-950/40 border-rose-500/40 text-rose-300"
+                      }`}
+                    >
+                      <p className="font-bold">
+                        {registerResult.success ? registerResult.message : registerResult.error}
+                      </p>
+                      {registerResult.hint && (
+                        <p className="text-[10px] mt-0.5 opacity-90">{registerResult.hint}</p>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}
