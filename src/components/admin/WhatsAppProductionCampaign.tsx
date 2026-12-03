@@ -1331,6 +1331,11 @@ export function WhatsAppProductionCampaign({
             </div>
           ) : (
             <div className="space-y-2 text-xs">
+              {config.provider === "meta" && (
+                <div className="p-2.5 rounded-lg bg-amber-950/35 border border-amber-500/40 text-amber-200 text-[10px] leading-relaxed">
+                  <strong>24-Hour Window Warning:</strong> Meta returns <code>200 OK (wamid)</code> for free-form text messages, then drops delivery asynchronously (<strong>#131047</strong>) unless the customer messaged your number in the last 24 hours. For outbound campaigns, use an <strong>Approved Meta Template</strong>.
+                </div>
+              )}
               <textarea
                 rows={6}
                 value={customTextMessage}

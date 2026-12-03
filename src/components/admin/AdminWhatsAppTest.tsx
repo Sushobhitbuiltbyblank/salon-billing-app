@@ -164,17 +164,22 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
       status?: string;
       account_mode?: string;
     };
+    subscribedApps?: any[];
+    wabaHealth?: any;
     error?: string;
     hint?: string;
   } | null>(null);
   const [wabaNumbers, setWabaNumbers] = useState<any[]>([]);
   const [wabaNumbersError, setWabaNumbersError] = useState<string | null>(null);
   const [isListingNumbers, setIsListingNumbers] = useState(false);
+  const [isSubscribingWebhooks, setIsSubscribingWebhooks] = useState(false);
   const [registerPin, setRegisterPin] = useState("");
   const [isRegistering, setIsRegistering] = useState(false);
   const [registerResult, setRegisterResult] = useState<{
     success: boolean;
     message?: string;
+    subscribedApps?: any[];
+    wabaHealth?: any;
     error?: string;
     hint?: string;
   } | null>(null);
@@ -649,6 +654,7 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
         body: JSON.stringify({
           action: "check",
           phoneNumberId: config.phoneNumberId,
+          wabaId: config.wabaId,
           apiToken: config.apiToken,
         }),
       });
@@ -661,6 +667,31 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
       });
     } finally {
       setIsCheckingStatus(false);
+    }
+  };
+
+  const handleSubscribeWebhooks = async () => {
+    setIsSubscribingWebhooks(true);
+    try {
+      const res = await fetch("/api/whatsapp/status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "subscribe_webhooks",
+          wabaId: config.wabaId,
+          apiToken: config.apiToken,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        await handleCheckPhoneStatus();
+      } else {
+        setWabaNumbersError(data.hint || data.error || "Failed to subscribe app webhooks");
+      }
+    } catch (err: any) {
+      setWabaNumbersError(err?.message || "Network error subscribing webhooks");
+    } finally {
+      setIsSubscribingWebhooks(false);
     }
   };
 
@@ -1810,11 +1841,16 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
                       </p>
                     )}
                     {lastResult.success &&
-                      lastResult.responsePayload?.messages?.[0]?.message_status === "accepted" && (
+                      (config.provider === "meta" ||
+                        lastResult.responsePayload?.messages?.[0]?.message_status === "accepted" ||
+                        Boolean(lastResult.responsePayload?.messages?.[0]?.id)) && (
                         <div className="mt-2 p-2.5 rounded-lg bg-amber-950/30 border border-amber-500/30 text-amber-200 text-[11px] leading-relaxed space-y-1.5">
                           <p>
-                            <strong>Note (&quot;accepted&quot; = Queued):</strong> Meta accepted the API payload. If the recipient does not receive it within 10 seconds, Meta rejects it asynchronously via Webhook (most commonly{" "}
-                            <strong>#131042 Missing Payment Method on WABA</strong> or <strong>#131049 Marketing Limit</strong>).
+                            <strong>Note (API Accepted &ne; Delivered):</strong> Meta returned a{" "}
+                            <code>wamid</code> synchronously and queued it for delivery. If the phone does not receive it within 10s, Meta rejects it asynchronously via Webhook — most commonly{" "}
+                            <strong>#131047 (Free-form text sent outside 24h window — use a Template instead)</strong>,{" "}
+                            <strong>#131042 (Missing Payment Method on WABA)</strong>, or{" "}
+                            <strong>#131049 (Marketing Limit)</strong>.
                           </p>
                           <button
                             type="button"
@@ -1902,8 +1938,7 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
                       {entry.status === "success" ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                           <CheckCircle2 className="h-3 w-3" />
-                          {entry.provider === "meta" &&
-                          entry.responsePayload?.messages?.[0]?.message_status === "accepted"
+                          {entry.provider === "meta"
                             ? "Accepted (Queued)"
                             : "Delivered"}
                         </span>
@@ -2260,6 +2295,34 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
                             ⚠️ This Phone Number ID is Meta&apos;s +1 555 test number, not your real salon number. Select your real salon Phone Number ID from Meta API Setup Step 1.
                           </p>
                         ) : null}
+                        {Array.isArray(phoneStatusData.subscribedApps) && (
+                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-zinc-800 text-[10px]">
+                            <span className="text-zinc-400">
+                              App Webhook Subscribed:{" "}
+                              <strong
+                                className={
+                                  phoneStatusData.subscribedApps.length > 0
+                                    ? "text-emerald-400"
+                                    : "text-amber-300"
+                                }
+                              >
+                                {phoneStatusData.subscribedApps.length > 0
+                                  ? `YES (${phoneStatusData.subscribedApps.length} app)`
+                                  : "NO — delivery failures won't reach logs"}
+                              </strong>
+                            </span>
+                            {phoneStatusData.subscribedApps.length === 0 && (
+                              <button
+                                type="button"
+                                disabled={isSubscribingWebhooks}
+                                onClick={handleSubscribeWebhooks}
+                                className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-500 text-white font-bold cursor-pointer disabled:opacity-50"
+                              >
+                                {isSubscribingWebhooks ? "Subscribing..." : "Subscribe Webhooks"}
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </>
                     ) : (
                       <div>

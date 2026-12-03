@@ -167,6 +167,56 @@ describe("WhatsApp Webhook Endpoint (/api/whatsapp/webhook)", () => {
       expect(latestFailed.errors[0].hint).toContain("Payment method missing");
     });
 
+    it("surfaces #131047 24-hour window async hint for post-200 free-form text failures", async () => {
+      const payload = {
+        object: "whatsapp_business_account",
+        entry: [
+          {
+            id: "102290129340398",
+            changes: [
+              {
+                value: {
+                  messaging_product: "whatsapp",
+                  statuses: [
+                    {
+                      id: "wamid.HBgMOTE5ODk5NjA4NTAz",
+                      status: "failed",
+                      timestamp: "1764743650",
+                      recipient_id: "919899608503",
+                      errors: [
+                        {
+                          code: 131047,
+                          title: "Re-engagement message",
+                        },
+                      ],
+                    },
+                  ],
+                },
+                field: "messages",
+              },
+            ],
+          },
+        ],
+      };
+
+      const postReq = new NextRequest("https://belezia-salon-billing-app.vercel.app/api/whatsapp/webhook", {
+        method: "POST",
+        body: JSON.stringify(payload),
+        headers: { "Content-Type": "application/json" },
+      });
+      const postRes = await POST(postReq);
+      expect(postRes.status).toBe(200);
+
+      const getRes = await GET(
+        new NextRequest("https://belezia-salon-billing-app.vercel.app/api/whatsapp/webhook?recent=1")
+      );
+      const getJson = await getRes.json();
+      const ev = getJson.events.find((e: any) => e.messageId === "wamid.HBgMOTE5ODk5NjA4NTAz");
+      expect(ev).toBeDefined();
+      expect(ev.errors[0].code).toBe(131047);
+      expect(ev.errors[0].hint).toContain("Approved Meta Template");
+    });
+
     it("returns 404 for unknown object type", async () => {
       const req = new NextRequest("https://belezia-salon-billing-app.vercel.app/api/whatsapp/webhook", {
         method: "POST",

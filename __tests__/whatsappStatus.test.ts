@@ -194,4 +194,30 @@ describe("WhatsApp Phone Status & Registration API (/api/whatsapp/status)", () =
     expect(json.numbers[1].name_status).toBe("APPROVED");
     expect(json.numbers[1].account_mode).toBe("LIVE");
   });
+
+  it("subscribes app webhooks to a WABA when action is subscribe_webhooks", async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true }),
+    });
+    global.fetch = mockFetch as any;
+
+    const req = new Request("http://localhost/api/whatsapp/status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "subscribe_webhooks",
+        wabaId: "999888777",
+        apiToken: "test-token",
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.success).toBe(true);
+    expect(mockFetch.mock.calls[0][0]).toBe("https://graph.facebook.com/v21.0/999888777/subscribed_apps");
+    expect((mockFetch.mock.calls[0][1] as RequestInit).method).toBe("POST");
+  });
 });

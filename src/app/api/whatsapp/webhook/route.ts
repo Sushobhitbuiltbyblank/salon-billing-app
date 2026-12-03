@@ -1,34 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
-import { updateCloudDispatchFromWebhook } from "@/lib/whatsappDispatchStore";
+import {
+  StoredWebhookEvent,
+  appendRecentWebhookEvents,
+  loadRecentWebhookEvents,
+  updateCloudDispatchFromWebhook,
+} from "@/lib/whatsappDispatchStore";
 
 export const dynamic = "force-dynamic";
 
 const DEFAULT_VERIFY_TOKEN = "belezia_whatsapp_webhook_2026";
 
-export interface WebhookEventRecord {
-  id: string;
-  receivedAt: string;
-  type: "status" | "message";
-  messageId?: string;
-  recipientId?: string;
-  status?: string;
-  errors?: Array<{
-    code?: number;
-    title?: string;
-    message?: string;
-    error_data?: { details?: string };
-    hint?: string;
-  }>;
-  pricingCategory?: string;
-  conversationOrigin?: string;
-  from?: string;
-  text?: string;
-}
+export type WebhookEventRecord = StoredWebhookEvent;
 
 const recentWebhookEvents: WebhookEventRecord[] = [];
 
 function getAsyncDeliveryHint(code?: number): string | undefined {
   switch (code) {
+    case 131047:
+      return "24-Hour Customer Care Window closed (#131047): You sent a free-form text message to a recipient who has not messaged your business within the past 24 hours. Meta returns 200 OK synchronously then drops the message. Use an Approved Meta Template instead.";
     case 131042:
       return "Payment method missing or billing issue on your WhatsApp Business Account (WABA). Add a valid card in Meta Business Settings > Billing Hub & assign it to your WhatsApp Account.";
     case 131049:
@@ -37,6 +26,12 @@ function getAsyncDeliveryHint(code?: number): string | undefined {
       return "Message undeliverable: Recipient number is not on WhatsApp, outdated WhatsApp app, or recipient blocked business chats.";
     case 131053:
       return "Media upload/download error: Meta could not fetch the header image/media URL. Ensure the URL is publicly accessible over HTTPS without redirects or auth.";
+    case 131031:
+      return "WhatsApp Business Account locked or restricted (#131031). Check Meta Business Support Home and Account Quality.";
+    case 131051:
+      return "Unsupported message type (#131051). Verify the payload/template structure matches Meta Cloud API v21.0.";
+    case 131000:
+      return "Meta generic internal delivery failure (#131000). Retry sending or check Meta App Dashboard > WhatsApp > Configuration.";
     default:
       return undefined;
   }
@@ -58,10 +53,26 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     if (searchParams.get("recent") === "1") {
-      return NextResponse.json({
-        success: true,
-        events: recentWebhookEvents,
-      });
+      const persisted = await loadRecentWebhookEvents();
+      const byId = new Map<string, WebhookEventRecord>();
+      for (const ev of [...recentWebhookEvents, ...persisted]) {
+        if (ev?.id && !byId.has(ev.id)) byId.set(ev.id, ev);
+      }
+      const events = Array.from(byId.values())
+        .sort((a, b) => new Date(b.receivedAt || 0).getTime() - new Date(a.receivedAt || 0).getTime())
+        .slice(0, 30);
+
+      return NextResponse.json(
+        {
+          success: true,
+          events,
+        },
+        {
+          headers: {
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+          },
+        }
+      );
     }
 
     const mode = searchParams.get("hub.mode");
@@ -102,6 +113,7 @@ export async function POST(request: NextRequest) {
 
     // Verify payload object type
     if (body.object === "whatsapp_business_account") {
+      const batchToPersist: WebhookEventRecord[] = [];
       for (const entry of body.entry || []) {
         for (const change of entry.changes || []) {
           const value = change.value;
@@ -124,13 +136,15 @@ export async function POST(request: NextRequest) {
                 text: textBody,
                 timestamp: msg.timestamp,
               });
-              recordWebhookEvent({
+              const ev: WebhookEventRecord = {
                 id: msg.id || `msg-${Date.now()}`,
                 receivedAt: new Date().toISOString(),
                 type: "message",
                 from,
                 text: textBody,
-              });
+              };
+              recordWebhookEvent(ev);
+              batchToPersist.push(ev);
             }
 
             // 2. Outgoing message status receipts (sent, delivered, read, failed)
@@ -159,7 +173,7 @@ export async function POST(request: NextRequest) {
                 console.log("[WhatsApp Webhook Status]", statusPayload);
               }
 
-              recordWebhookEvent({
+              const ev: WebhookEventRecord = {
                 id: `${st.id || "st"}-${st.status || "unknown"}-${Date.now()}`,
                 receivedAt: new Date().toISOString(),
                 type: "status",
@@ -169,7 +183,9 @@ export async function POST(request: NextRequest) {
                 errors: enrichedErrors,
                 pricingCategory: st.pricing?.category,
                 conversationOrigin: st.conversation?.origin?.type,
-              });
+              };
+              recordWebhookEvent(ev);
+              batchToPersist.push(ev);
 
               try {
                 const firstErr = enrichedErrors?.[0];
@@ -184,8 +200,24 @@ export async function POST(request: NextRequest) {
                 });
               } catch {}
             }
+          } else {
+            // Capture WABA alerts (account_alerts, account_update, message_template_status_update, etc.)
+            const ev: WebhookEventRecord = {
+              id: `alert-${field}-${Date.now()}`,
+              receivedAt: new Date().toISOString(),
+              type: "alert",
+              field,
+              status: value?.event || value?.ban_info?.waba_ban_state || field,
+              text: JSON.stringify(value).slice(0, 300),
+            };
+            recordWebhookEvent(ev);
+            batchToPersist.push(ev);
           }
         }
+      }
+
+      if (batchToPersist.length > 0) {
+        await appendRecentWebhookEvents(batchToPersist).catch(() => {});
       }
 
       // Meta requires immediate HTTP 200 acknowledgment to avoid 7-day retry storms

@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
 
 interface StatusActionRequest {
-  action: "check" | "register" | "list_numbers";
+  action: "check" | "register" | "list_numbers" | "subscribe_webhooks";
   phoneNumberId?: string;
   wabaId?: string;
   apiToken?: string;
@@ -78,6 +78,47 @@ export async function POST(request: Request) {
       });
     }
 
+    if (action === "subscribe_webhooks") {
+      if (!wabaId || !apiToken) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Missing WABA ID or Access Token.",
+            hint: "Enter your WhatsApp Business Account ID (WABA ID) and Access Token in API Settings before subscribing webhooks.",
+          },
+          { status: 400 }
+        );
+      }
+
+      const subUrl = `https://graph.facebook.com/v21.0/${encodeURIComponent(wabaId)}/subscribed_apps`;
+      const subRes = await fetch(subUrl, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiToken}` },
+      });
+      const subData = await subRes.json();
+
+      if (!subRes.ok) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: subData?.error?.message || `Meta returned HTTP ${subRes.status}`,
+            hint:
+              subData?.error?.error_user_msg ||
+              "Verify your Callback URL and Verify Token in Meta App Dashboard > WhatsApp > Configuration first.",
+            details: subData,
+          },
+          { status: subRes.status >= 500 ? 502 : 400 }
+        );
+      }
+
+      return NextResponse.json({
+        success: true,
+        action: "subscribe_webhooks",
+        message: "Webhook subscription active! Your WABA will now push delivery receipts & failures to this app.",
+        data: subData,
+      });
+    }
+
     if (!phoneNumberId || !apiToken) {
       return NextResponse.json(
         {
@@ -131,10 +172,38 @@ export async function POST(request: Request) {
         );
       }
 
+      let wabaHealth: any = null;
+      let subscribedApps: any[] | null = null;
+      if (wabaId) {
+        try {
+          const [wabaRes, subRes] = await Promise.all([
+            fetch(
+              `https://graph.facebook.com/v21.0/${encodeURIComponent(
+                wabaId
+              )}?fields=id,name,account_review_status,business_verification_status,currency`,
+              { headers: { Authorization: `Bearer ${apiToken}` } }
+            ),
+            fetch(
+              `https://graph.facebook.com/v21.0/${encodeURIComponent(wabaId)}/subscribed_apps`,
+              { headers: { Authorization: `Bearer ${apiToken}` } }
+            ),
+          ]);
+          if (wabaRes.ok) {
+            wabaHealth = await wabaRes.json();
+          }
+          if (subRes.ok) {
+            const subJson = await subRes.json();
+            subscribedApps = Array.isArray(subJson?.data) ? subJson.data : [];
+          }
+        } catch {}
+      }
+
       return NextResponse.json({
         success: true,
         action: "check",
         data: metaData,
+        ...(wabaHealth ? { wabaHealth } : {}),
+        ...(subscribedApps !== null ? { subscribedApps } : {}),
       });
     }
 
