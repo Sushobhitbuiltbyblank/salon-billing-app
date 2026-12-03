@@ -898,10 +898,12 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
           config={config}
           metaTemplates={metaTemplates}
           isFetchingTemplates={isFetchingTemplates}
+          templatesError={templatesError}
           dispatchMap={dispatchMap}
           onPersistDispatch={persistDispatchRecord}
           onResetDispatch={resetDispatchRecords}
-          onFetchMetaTemplates={() => handleFetchMetaTemplates()}
+          onFetchMetaTemplates={(wabaOverride) => handleFetchMetaTemplates(wabaOverride)}
+          onUpdateConfig={saveConfig}
           onOpenConfig={() => setIsConfigOpen(true)}
           onAddLog={addLog}
           onRefreshWebhooks={fetchWebhookEvents}

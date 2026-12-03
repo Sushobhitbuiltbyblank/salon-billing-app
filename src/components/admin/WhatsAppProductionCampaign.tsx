@@ -75,10 +75,16 @@ interface WhatsAppProductionCampaignProps {
   config: ProductionConfigProps;
   metaTemplates: ProductionTemplateItem[];
   isFetchingTemplates: boolean;
+  templatesError?: {
+    error: string;
+    hint?: string;
+    requiresWabaId?: boolean;
+  } | null;
   dispatchMap: WhatsAppDispatchMap;
   onPersistDispatch: (rec: Omit<WhatsAppDispatchRecord, "attempts" | "updatedAt">) => void | Promise<void>;
   onResetDispatch: (phones?: string[]) => void | Promise<void>;
-  onFetchMetaTemplates: () => void;
+  onFetchMetaTemplates: (overrideWabaId?: string) => void;
+  onUpdateConfig: (cfg: ProductionConfigProps) => void;
   onOpenConfig: () => void;
   onAddLog: (entry: any) => void;
   onRefreshWebhooks: () => void;
@@ -91,10 +97,12 @@ export function WhatsAppProductionCampaign({
   config,
   metaTemplates,
   isFetchingTemplates,
+  templatesError,
   dispatchMap,
   onPersistDispatch,
   onResetDispatch,
   onFetchMetaTemplates,
+  onUpdateConfig,
   onOpenConfig,
   onAddLog,
   onRefreshWebhooks,
@@ -108,6 +116,13 @@ export function WhatsAppProductionCampaign({
   const [batchResults, setBatchResults] = useState<Record<string, BatchItemResult>>({});
   const [isDispatching, setIsDispatching] = useState(false);
   const [dispatchProgress, setDispatchProgress] = useState({ done: 0, total: 0, ok: 0, fail: 0 });
+  const [lastBatchError, setLastBatchError] = useState<{
+    customerName: string;
+    phone: string;
+    error: string;
+    hint?: string;
+    details?: any;
+  } | null>(null);
   const abortRef = useRef(false);
 
   // Campaign Message Composer State
@@ -355,6 +370,7 @@ export function WhatsAppProductionCampaign({
     abortRef.current = false;
     setIsDispatching(true);
     setBatchResults({});
+    setLastBatchError(null);
     setDispatchProgress({ done: 0, total: selectedCustomers.length, ok: 0, fail: 0 });
 
     let okCount = 0;
@@ -421,6 +437,13 @@ export function WhatsAppProductionCampaign({
             ...prev,
             [cust.id]: { status: "error", detail: errText },
           }));
+          setLastBatchError({
+            customerName: cust.name,
+            phone: cust.phone,
+            error: errText,
+            hint: data.hint,
+            details: data.details || data,
+          });
           onAddLog({
             id: `log-${Date.now()}-${i}`,
             timestamp: new Date().toISOString(),
@@ -455,6 +478,11 @@ export function WhatsAppProductionCampaign({
             detail: netErr,
           },
         }));
+        setLastBatchError({
+          customerName: cust.name,
+          phone: cust.phone,
+          error: netErr,
+        });
         onPersistDispatch({
           phone: cust.phone,
           customerId: cust.id,
@@ -1112,13 +1140,40 @@ export function WhatsAppProductionCampaign({
                   size="sm"
                   variant="outline"
                   disabled={isFetchingTemplates}
-                  onClick={onFetchMetaTemplates}
+                  onClick={() => onFetchMetaTemplates()}
                   className="border-purple-500/40 bg-purple-950/30 hover:bg-purple-900/40 text-purple-200 text-[10px] font-bold h-7 cursor-pointer"
                 >
                   <RefreshCw className={`h-3 w-3 mr-1 ${isFetchingTemplates ? "animate-spin" : ""}`} />
                   Fetch Meta Templates
                 </Button>
               </div>
+
+              {templatesError && (
+                <div className="p-2.5 rounded-lg bg-rose-950/40 border border-rose-500/40 text-rose-200 text-[11px] space-y-1.5">
+                  <p className="font-bold">{templatesError.error}</p>
+                  {templatesError.hint && (
+                    <p className="text-[10px] text-rose-300">{templatesError.hint}</p>
+                  )}
+                  {templatesError.requiresWabaId && (
+                    <div className="flex items-center gap-1.5 pt-1">
+                      <input
+                        type="text"
+                        value={config.wabaId || ""}
+                        onChange={(e) => onUpdateConfig({ ...config, wabaId: e.target.value })}
+                        placeholder="Paste WABA ID..."
+                        className="flex-1 bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-[10px] font-mono text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => onFetchMetaTemplates(config.wabaId)}
+                        className="px-2 py-1 rounded bg-purple-600 text-white text-[10px] font-bold cursor-pointer"
+                      >
+                        Load
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {metaTemplates.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-2 rounded-xl bg-zinc-950 border border-zinc-800">
@@ -1149,7 +1204,18 @@ export function WhatsAppProductionCampaign({
                   <input
                     type="text"
                     value={templateName}
-                    onChange={(e) => setTemplateName(e.target.value.toLowerCase().trim())}
+                    onChange={(e) => {
+                      const val = e.target.value.toLowerCase().trim();
+                      setTemplateName(val);
+                      if (val === "kanpeki_day") {
+                        setTemplateLanguage("en");
+                        setTemplateHeaderType("image");
+                        setTemplateHeaderMediaUrl(
+                          "https://belezia-salon-billing-app.vercel.app/images/kanpeki-day.jpg"
+                        );
+                        setTemplateVariables([]);
+                      }
+                    }}
                     placeholder="e.g. kanpeki_day"
                     className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
                   />
@@ -1329,6 +1395,47 @@ export function WhatsAppProductionCampaign({
               </Button>
             )}
           </div>
+
+          {lastBatchError && (
+            <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-500/40 text-rose-200 text-xs space-y-2">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="font-bold text-rose-200">
+                    Failed for {lastBatchError.customerName} (+91 {lastBatchError.phone}): {lastBatchError.error}
+                  </p>
+                  {lastBatchError.hint && (
+                    <p className="text-[11px] text-amber-200 bg-black/40 border border-rose-500/30 p-2 rounded-lg leading-relaxed">
+                      <strong>💡 Root Cause &amp; Solution:</strong> {lastBatchError.hint}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {(lastBatchError.error.includes("190") ||
+                      lastBatchError.error.includes("131037") ||
+                      lastBatchError.error.toLowerCase().includes("credentials")) && (
+                      <button
+                        type="button"
+                        onClick={onOpenConfig}
+                        className="px-2.5 py-1 rounded bg-purple-600 hover:bg-purple-500 text-white text-[10px] font-bold cursor-pointer"
+                      >
+                        Update Credentials in API Settings →
+                      </button>
+                    )}
+                    {(lastBatchError.error.includes("132012") ||
+                      lastBatchError.hint?.includes("Format mismatch")) && (
+                      <button
+                        type="button"
+                        onClick={() => setTemplateHeaderType("image")}
+                        className="px-2.5 py-1 rounded bg-purple-600 hover:bg-purple-500 text-white text-[10px] font-bold cursor-pointer"
+                      >
+                        Enable Image Header →
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="flex items-start gap-2 text-[10px] text-zinc-500 pt-1">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0 mt-0.5" />
