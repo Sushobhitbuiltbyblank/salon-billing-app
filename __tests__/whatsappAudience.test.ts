@@ -313,4 +313,49 @@ describe("WhatsApp Production Audience Filtering & Sorting", () => {
     expect(byVisits[0].id).toBe("c1");
     expect(byVisits[1].id).toBe("c3");
   });
+
+  it("filters by persisted dispatch status (sent, failed, not_sent)", () => {
+    const mockDispatchMap = {
+      "9811111111": {
+        phone: "9811111111",
+        status: "sent" as const,
+        updatedAt: "2026-12-03T12:00:00Z",
+        attempts: 1,
+      },
+      "9822222222": {
+        phone: "9822222222",
+        status: "failed" as const,
+        error: "131042",
+        updatedAt: "2026-12-03T12:01:00Z",
+        attempts: 1,
+      },
+    };
+
+    const sentOnly = filterAndSortAudience(
+      profiles,
+      { ...DEFAULT_AUDIENCE_FILTERS, deliveryStatuses: ["sent"] },
+      "value_desc",
+      Date.now(),
+      mockDispatchMap
+    );
+    expect(sentOnly.map((c) => c.id)).toEqual(["c1"]);
+
+    const failedOnly = filterAndSortAudience(
+      profiles,
+      { ...DEFAULT_AUDIENCE_FILTERS, deliveryStatuses: ["failed"] },
+      "value_desc",
+      Date.now(),
+      mockDispatchMap
+    );
+    expect(failedOnly.map((c) => c.id)).toEqual(["c2"]);
+
+    const notSentOnly = filterAndSortAudience(
+      profiles,
+      { ...DEFAULT_AUDIENCE_FILTERS, deliveryStatuses: ["not_sent"] },
+      "value_desc",
+      Date.now(),
+      mockDispatchMap
+    );
+    expect(notSentOnly.map((c) => c.id)).toEqual(["c3", "c4"]);
+  });
 });

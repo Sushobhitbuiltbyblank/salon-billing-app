@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { updateCloudDispatchFromWebhook } from "@/lib/whatsappDispatchStore";
 
 export const dynamic = "force-dynamic";
 
@@ -169,6 +170,19 @@ export async function POST(request: NextRequest) {
                 pricingCategory: st.pricing?.category,
                 conversationOrigin: st.conversation?.origin?.type,
               });
+
+              try {
+                const firstErr = enrichedErrors?.[0];
+                const errSummary = firstErr
+                  ? `#${firstErr.code || "ERR"} ${firstErr.title || firstErr.message || ""}`.trim()
+                  : undefined;
+                await updateCloudDispatchFromWebhook({
+                  recipientId: st.recipient_id,
+                  messageId: st.id,
+                  status: st.status,
+                  errorText: errSummary,
+                });
+              } catch {}
             }
           }
         }

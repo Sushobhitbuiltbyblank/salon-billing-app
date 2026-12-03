@@ -1,6 +1,7 @@
 import { Customer, Invoice } from "@/types";
 import { deduplicateCustomerArray, normalizePhoneNumber } from "./customerUtils";
 import { cleanPhoneNumber } from "./whatsapp";
+import type { WhatsAppDispatchMap, WhatsAppDispatchStatus } from "./whatsappDispatchTypes";
 
 export interface EnrichedWhatsAppCustomer {
   id: string;
@@ -33,6 +34,7 @@ export interface AudienceFilterCriteria {
   minCustomerValue: number | null; // lifetime spend >= X
   visitSegments: VisitSegment[]; // union within visitSegments, intersected across other filters
   serviceTags: ServiceTagFilter[]; // customer did ANY of the selected services
+  deliveryStatuses: WhatsAppDispatchStatus[]; // multi-select: sent | failed | not_sent
   customServiceQuery: string; // substring match across servicesDone
   searchQuery: string; // name or phone search
   recentDaysOnly: number | null; // e.g. visited in last N days
@@ -43,10 +45,22 @@ export const DEFAULT_AUDIENCE_FILTERS: AudienceFilterCriteria = {
   minCustomerValue: null,
   visitSegments: [],
   serviceTags: [],
+  deliveryStatuses: [],
   customServiceQuery: "",
   searchQuery: "",
   recentDaysOnly: null,
 };
+
+export function getCustomerDeliveryStatus(
+  phone: string,
+  dispatchMap?: WhatsAppDispatchMap
+): WhatsAppDispatchStatus {
+  const clean = cleanPhoneNumber(phone);
+  if (!clean || !dispatchMap) return "not_sent";
+  const rec = dispatchMap[clean];
+  if (!rec) return "not_sent";
+  return rec.status === "failed" ? "failed" : "sent";
+}
 
 const FACIAL_REGEX = /\bfacial|clean\s*up|cleanup|hydra\s*facial|meladerm|power\s*glow/i;
 const SERVICE_TAG_REGEX: Record<ServiceTagFilter, RegExp> = {
@@ -92,8 +106,9 @@ export function buildAudienceProfiles(
   const profiles: EnrichedWhatsAppCustomer[] = [];
 
   for (const cust of unified) {
+    if (cust.name?.startsWith("__SYSTEM_")) continue;
     const phone = cleanPhoneNumber(normalizePhoneNumber(cust.phone));
-    if (phone.length !== 10) continue;
+    if (phone.length !== 10 || phone.startsWith("000000000")) continue;
     if (seenPhones.has(phone)) continue;
     seenPhones.add(phone);
 
@@ -186,7 +201,8 @@ export function filterAndSortAudience(
   profiles: EnrichedWhatsAppCustomer[],
   filters: AudienceFilterCriteria,
   sortBy: AudienceSortOption,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  dispatchMap?: WhatsAppDispatchMap
 ): EnrichedWhatsAppCustomer[] {
   const filtered = profiles.filter((p) => {
     // 1. Minimum single bill filter (> 400, > 1000, > 1500, or custom)
@@ -248,6 +264,12 @@ export function filterAndSortAudience(
       const nameMatch = p.name.toLowerCase().includes(q);
       const phoneMatch = digits ? p.phone.includes(digits) : p.phone.includes(q);
       if (!nameMatch && !phoneMatch) return false;
+    }
+
+    // 8. Persisted WhatsApp dispatch status filter (sent / failed / not_sent)
+    if (filters.deliveryStatuses && filters.deliveryStatuses.length > 0) {
+      const currentStatus = getCustomerDeliveryStatus(p.phone, dispatchMap);
+      if (!filters.deliveryStatuses.includes(currentStatus)) return false;
     }
 
     return true;

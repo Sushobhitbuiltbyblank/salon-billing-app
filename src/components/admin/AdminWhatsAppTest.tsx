@@ -13,6 +13,11 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { WhatsAppProductionCampaign } from "@/components/admin/WhatsAppProductionCampaign";
 import {
+  WhatsAppDispatchMap,
+  WhatsAppDispatchRecord,
+  mergeDispatchMaps,
+} from "@/lib/whatsappDispatchTypes";
+import {
   MessageSquare,
   Send,
   Search,
@@ -93,6 +98,7 @@ export interface MessageLogEntry {
 
 const CONFIG_STORAGE_KEY = "belezia_whatsapp_api_config_v1";
 const LOGS_STORAGE_KEY = "belezia_whatsapp_test_logs_v1";
+const DISPATCH_STORAGE_KEY = "belezia_whatsapp_dispatch_history_v1";
 
 interface AdminWhatsAppTestProps {
   standalone?: boolean;
@@ -173,6 +179,9 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
   const [webhookEvents, setWebhookEvents] = useState<any[]>([]);
   const [isLoadingWebhooks, setIsLoadingWebhooks] = useState(false);
 
+  // Persisted Per-Customer Dispatch History State (sent / failed / not_sent)
+  const [dispatchMap, setDispatchMap] = useState<WhatsAppDispatchMap>({});
+
   // Meta Approved Templates Sync State
   const [metaTemplates, setMetaTemplates] = useState<MetaTemplateItem[]>([]);
   const [isFetchingTemplates, setIsFetchingTemplates] = useState(false);
@@ -185,7 +194,7 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
 
   const messageTextareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // Load saved config & logs on mount
+  // Load saved config, logs & persisted dispatch map on mount (localStorage + cloud Supabase sync)
   useEffect(() => {
     if (typeof window !== "undefined") {
       try {
@@ -193,9 +202,99 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
         if (savedCfg) setConfig(JSON.parse(savedCfg));
         const savedLogs = localStorage.getItem(LOGS_STORAGE_KEY);
         if (savedLogs) setLogs(JSON.parse(savedLogs));
+        const savedDispatch = localStorage.getItem(DISPATCH_STORAGE_KEY);
+        if (savedDispatch) setDispatchMap(JSON.parse(savedDispatch));
       } catch {}
     }
+
+    // Hydrate from server/cloud store so history persists across devices
+    fetch("/api/whatsapp/dispatch-history")
+      .then((res) => res.json())
+      .then((data) => {
+        if (data?.success && data?.records) {
+          setDispatchMap((prev) => {
+            const merged = mergeDispatchMaps(prev, data.records);
+            if (typeof window !== "undefined") {
+              try {
+                localStorage.setItem(DISPATCH_STORAGE_KEY, JSON.stringify(merged));
+              } catch {}
+            }
+            return merged;
+          });
+        }
+      })
+      .catch(() => {});
   }, []);
+
+  const persistDispatchRecord = async (record: Omit<WhatsAppDispatchRecord, "attempts" | "updatedAt">) => {
+    const cleanPhone = cleanPhoneNumber(record.phone);
+    if (!cleanPhone || cleanPhone.length !== 10) return;
+
+    const nowIso = new Date().toISOString();
+    let stamped: WhatsAppDispatchRecord = {
+      ...record,
+      phone: cleanPhone,
+      updatedAt: nowIso,
+      attempts: 1,
+    };
+
+    setDispatchMap((prev) => {
+      const existing = prev[cleanPhone];
+      stamped = {
+        ...existing,
+        ...record,
+        phone: cleanPhone,
+        updatedAt: nowIso,
+        attempts: (existing?.attempts || 0) + 1,
+      };
+      const next = { ...prev, [cleanPhone]: stamped };
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem(DISPATCH_STORAGE_KEY, JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
+
+    try {
+      await fetch("/api/whatsapp/dispatch-history", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ record: stamped }),
+      });
+    } catch {}
+  };
+
+  const resetDispatchRecords = async (phones?: string[]) => {
+    if (!phones || phones.length === 0) {
+      setDispatchMap({});
+      if (typeof window !== "undefined") {
+        localStorage.removeItem(DISPATCH_STORAGE_KEY);
+      }
+      try {
+        await fetch("/api/whatsapp/dispatch-history?all=1", { method: "DELETE" });
+      } catch {}
+      return;
+    }
+
+    const cleanTargets = phones.map((p) => cleanPhoneNumber(p)).filter(Boolean);
+    setDispatchMap((prev) => {
+      const next = { ...prev };
+      for (const p of cleanTargets) delete next[p];
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem(DISPATCH_STORAGE_KEY, JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
+    try {
+      await fetch(
+        `/api/whatsapp/dispatch-history?phones=${encodeURIComponent(cleanTargets.join(","))}`,
+        { method: "DELETE" }
+      );
+    } catch {}
+  };
 
   const saveConfig = (newCfg: WhatsAppApiConfig) => {
     setConfig(newCfg);
@@ -465,6 +564,16 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
           clickToChatUrl: data.clickToChatUrl,
         });
 
+        persistDispatchRecord({
+          phone: activeRecipient.phone,
+          customerName: activeRecipient.name,
+          status: "sent",
+          templateName: sendMode === "template" ? templateName.trim() : "Free-Form Text",
+          provider: config.provider,
+          messageId: data.messageId,
+          deliveryState: config.provider === "meta" ? "accepted" : "sent",
+        });
+
         // Automatically fetch async webhook delivery status after 3.5s for live Meta sends
         if (config.provider === "meta") {
           setTimeout(() => {
@@ -492,6 +601,16 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
           error: data.error || "API returned error",
           responsePayload: data.details || data,
           clickToChatUrl: data.clickToChatUrl,
+        });
+
+        persistDispatchRecord({
+          phone: activeRecipient.phone,
+          customerName: activeRecipient.name,
+          status: "failed",
+          templateName: sendMode === "template" ? templateName.trim() : "Free-Form Text",
+          provider: config.provider,
+          error: data.error || `HTTP ${res.status}`,
+          deliveryState: "failed",
         });
       }
     } catch (err: any) {
@@ -661,10 +780,25 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
   const fetchWebhookEvents = async () => {
     setIsLoadingWebhooks(true);
     try {
-      const res = await fetch("/api/whatsapp/webhook?recent=1");
-      const data = await res.json();
-      if (res.ok && Array.isArray(data.events)) {
-        setWebhookEvents(data.events);
+      const [whRes, dhRes] = await Promise.all([
+        fetch("/api/whatsapp/webhook?recent=1"),
+        fetch("/api/whatsapp/dispatch-history"),
+      ]);
+      const whData = await whRes.json();
+      if (whRes.ok && Array.isArray(whData.events)) {
+        setWebhookEvents(whData.events);
+      }
+      const dhData = await dhRes.json();
+      if (dhRes.ok && dhData?.success && dhData?.records) {
+        setDispatchMap((prev) => {
+          const merged = mergeDispatchMaps(prev, dhData.records);
+          if (typeof window !== "undefined") {
+            try {
+              localStorage.setItem(DISPATCH_STORAGE_KEY, JSON.stringify(merged));
+            } catch {}
+          }
+          return merged;
+        });
       }
     } catch {
     } finally {
@@ -764,6 +898,9 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
           config={config}
           metaTemplates={metaTemplates}
           isFetchingTemplates={isFetchingTemplates}
+          dispatchMap={dispatchMap}
+          onPersistDispatch={persistDispatchRecord}
+          onResetDispatch={resetDispatchRecords}
           onFetchMetaTemplates={() => handleFetchMetaTemplates()}
           onOpenConfig={() => setIsConfigOpen(true)}
           onAddLog={addLog}

@@ -12,7 +12,13 @@ import {
   VisitSegment,
   buildAudienceProfiles,
   filterAndSortAudience,
+  getCustomerDeliveryStatus,
 } from "@/lib/whatsappAudience";
+import type {
+  WhatsAppDispatchMap,
+  WhatsAppDispatchRecord,
+  WhatsAppDispatchStatus,
+} from "@/lib/whatsappDispatchTypes";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -69,6 +75,9 @@ interface WhatsAppProductionCampaignProps {
   config: ProductionConfigProps;
   metaTemplates: ProductionTemplateItem[];
   isFetchingTemplates: boolean;
+  dispatchMap: WhatsAppDispatchMap;
+  onPersistDispatch: (rec: Omit<WhatsAppDispatchRecord, "attempts" | "updatedAt">) => void | Promise<void>;
+  onResetDispatch: (phones?: string[]) => void | Promise<void>;
   onFetchMetaTemplates: () => void;
   onOpenConfig: () => void;
   onAddLog: (entry: any) => void;
@@ -82,6 +91,9 @@ export function WhatsAppProductionCampaign({
   config,
   metaTemplates,
   isFetchingTemplates,
+  dispatchMap,
+  onPersistDispatch,
+  onResetDispatch,
   onFetchMetaTemplates,
   onOpenConfig,
   onAddLog,
@@ -116,9 +128,23 @@ export function WhatsAppProductionCampaign({
   );
 
   const filteredAudience = useMemo(
-    () => filterAndSortAudience(allProfiles, filters, sortBy),
-    [allProfiles, filters, sortBy]
+    () => filterAndSortAudience(allProfiles, filters, sortBy, Date.now(), dispatchMap),
+    [allProfiles, filters, sortBy, dispatchMap]
   );
+
+  // Persisted Delivery Summary Counters across all WhatsApp-reachable customers
+  const persistedCounts = useMemo(() => {
+    let sent = 0;
+    let failed = 0;
+    let notSent = 0;
+    for (const p of allProfiles) {
+      const st = getCustomerDeliveryStatus(p.phone, dispatchMap);
+      if (st === "sent") sent++;
+      else if (st === "failed") failed++;
+      else notSent++;
+    }
+    return { sent, failed, notSent };
+  }, [allProfiles, dispatchMap]);
 
   const selectedCustomers = useMemo(
     () => filteredAudience.filter((c) => selectedIds.has(c.id)),
@@ -132,6 +158,7 @@ export function WhatsAppProductionCampaign({
     if (filters.minCustomerValue) count++;
     if (filters.visitSegments.length > 0) count++;
     if (filters.serviceTags.length > 0) count++;
+    if (filters.deliveryStatuses.length > 0) count++;
     if (filters.customServiceQuery.trim()) count++;
     if (filters.recentDaysOnly) count++;
     if (filters.searchQuery.trim()) count++;
@@ -139,6 +166,14 @@ export function WhatsAppProductionCampaign({
   }, [filters]);
 
   // Toggle helpers for multi-select chips
+  const toggleDeliveryStatus = (status: WhatsAppDispatchStatus) => {
+    setFilters((prev) => ({
+      ...prev,
+      deliveryStatuses: prev.deliveryStatuses.includes(status)
+        ? prev.deliveryStatuses.filter((s) => s !== status)
+        : [...prev.deliveryStatuses, status],
+    }));
+  };
   const toggleVisitSegment = (seg: VisitSegment) => {
     setFilters((prev) => ({
       ...prev,
@@ -172,6 +207,13 @@ export function WhatsAppProductionCampaign({
 
   const selectTopN = (n: number) => {
     setSelectedIds(new Set(filteredAudience.slice(0, n).map((c) => c.id)));
+  };
+
+  const selectAllByPersistedStatus = (target: WhatsAppDispatchStatus) => {
+    const matched = filteredAudience.filter(
+      (c) => getCustomerDeliveryStatus(c.phone, dispatchMap) === target
+    );
+    setSelectedIds(new Set(matched.map((c) => c.id)));
   };
 
   const clearSelection = () => setSelectedIds(new Set());
@@ -362,6 +404,16 @@ export function WhatsAppProductionCampaign({
             responsePayload: data.responsePayload,
             clickToChatUrl: data.clickToChatUrl,
           });
+          onPersistDispatch({
+            phone: cust.phone,
+            customerId: cust.id,
+            customerName: cust.name,
+            status: "sent",
+            templateName: sendMode === "template" ? templateName.trim() : "Free-Form Text",
+            provider: config.provider,
+            messageId: data.messageId,
+            deliveryState: config.provider === "meta" ? "accepted" : "sent",
+          });
         } else {
           failCount++;
           const errText = data.error || `HTTP ${res.status}`;
@@ -382,16 +434,37 @@ export function WhatsAppProductionCampaign({
             responsePayload: data.details || data,
             clickToChatUrl: data.clickToChatUrl,
           });
+          onPersistDispatch({
+            phone: cust.phone,
+            customerId: cust.id,
+            customerName: cust.name,
+            status: "failed",
+            templateName: sendMode === "template" ? templateName.trim() : "Free-Form Text",
+            provider: config.provider,
+            error: errText,
+            deliveryState: "failed",
+          });
         }
       } catch (err: any) {
         failCount++;
+        const netErr = err?.message || "Network error";
         setBatchResults((prev) => ({
           ...prev,
           [cust.id]: {
             status: "error",
-            detail: err?.message || "Network error",
+            detail: netErr,
           },
         }));
+        onPersistDispatch({
+          phone: cust.phone,
+          customerId: cust.id,
+          customerName: cust.name,
+          status: "failed",
+          templateName: sendMode === "template" ? templateName.trim() : "Free-Form Text",
+          provider: config.provider,
+          error: netErr,
+          deliveryState: "failed",
+        });
       }
 
       setDispatchProgress({
@@ -629,6 +702,70 @@ export function WhatsAppProductionCampaign({
           </div>
         </div>
 
+        {/* PERSISTED MESSAGE DELIVERY FILTER BAR (SENT / FAILED / NOT SENT) */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-xl bg-zinc-950/80 border border-zinc-800/80">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold text-zinc-300 mr-1">
+              Campaign Status (Persisted):
+            </span>
+            {(
+              [
+                {
+                  id: "not_sent" as const,
+                  label: `Not Sent (${persistedCounts.notSent})`,
+                  activeClass: "bg-zinc-700 text-white border-zinc-500",
+                  idleClass: "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white",
+                },
+                {
+                  id: "sent" as const,
+                  label: `Sent (${persistedCounts.sent})`,
+                  activeClass: "bg-emerald-600 text-white border-emerald-500",
+                  idleClass: "bg-emerald-950/30 text-emerald-300 border-emerald-500/30 hover:bg-emerald-900/40",
+                },
+                {
+                  id: "failed" as const,
+                  label: `Failed (${persistedCounts.failed})`,
+                  activeClass: "bg-rose-600 text-white border-rose-500",
+                  idleClass: "bg-rose-950/30 text-rose-300 border-rose-500/30 hover:bg-rose-900/40",
+                },
+              ]
+            ).map((pill) => {
+              const active = filters.deliveryStatuses.includes(pill.id);
+              return (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => toggleDeliveryStatus(pill.id)}
+                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all cursor-pointer ${
+                    active ? pill.activeClass : pill.idleClass
+                  }`}
+                >
+                  {active ? "✓ " : ""}
+                  {pill.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {(persistedCounts.sent > 0 || persistedCounts.failed > 0) && (
+            <button
+              type="button"
+              onClick={() => {
+                if (
+                  confirm(
+                    "Reset all persisted Sent & Failed markers so all customers return to 'Not Sent'?"
+                  )
+                ) {
+                  onResetDispatch();
+                }
+              }}
+              className="text-[11px] text-zinc-400 hover:text-rose-400 font-semibold underline underline-offset-4 cursor-pointer self-start sm:self-auto"
+            >
+              Reset All Sent/Failed History
+            </button>
+          )}
+        </div>
+
         {/* SEARCH + SORT TOOLBAR */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-1">
           <div className="relative flex-1 max-w-md">
@@ -691,19 +828,31 @@ export function WhatsAppProductionCampaign({
               </button>
               <button
                 type="button"
+                onClick={() => selectAllByPersistedStatus("not_sent")}
+                disabled={filteredAudience.length === 0 || isDispatching}
+                className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+                title="Select only filtered customers who have not been sent a message yet"
+              >
+                Only Not Sent
+              </button>
+              {persistedCounts.failed > 0 && (
+                <button
+                  type="button"
+                  onClick={() => selectAllByPersistedStatus("failed")}
+                  disabled={filteredAudience.length === 0 || isDispatching}
+                  className="px-2.5 py-1 rounded-lg bg-rose-950/50 hover:bg-rose-900/60 text-rose-300 border border-rose-500/30 text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+                  title="Select failed customers to retry"
+                >
+                  Retry Failed
+                </button>
+              )}
+              <button
+                type="button"
                 onClick={() => selectTopN(10)}
                 disabled={filteredAudience.length === 0 || isDispatching}
                 className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px] font-semibold cursor-pointer disabled:opacity-40"
               >
                 Top 10
-              </button>
-              <button
-                type="button"
-                onClick={() => selectTopN(25)}
-                disabled={filteredAudience.length === 0 || isDispatching}
-                className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px] font-semibold cursor-pointer disabled:opacity-40"
-              >
-                Top 25
               </button>
               {selectedIds.size > 0 && (
                 <button
@@ -819,33 +968,77 @@ export function WhatsAppProductionCampaign({
                             ))}
                           </div>
                         </td>
-                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                          {!resState && (
-                            <span className="text-[10px] text-zinc-500">
-                              {isChecked ? "Queued" : "—"}
-                            </span>
-                          )}
-                          {resState?.status === "sending" && (
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                          {resState?.status === "sending" ? (
                             <span className="inline-flex items-center gap-1 text-[10px] text-amber-300 font-bold">
                               <RefreshCw className="h-3 w-3 animate-spin" />
                               Sending
                             </span>
-                          )}
-                          {resState?.status === "success" && (
-                            <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400 font-bold">
-                              <CheckCircle2 className="h-3 w-3" />
-                              {resState.detail || "Sent"}
-                            </span>
-                          )}
-                          {resState?.status === "error" && (
-                            <span
-                              className="inline-flex items-center gap-1 text-[10px] text-rose-400 font-bold"
-                              title={resState.detail}
-                            >
-                              <AlertCircle className="h-3 w-3" />
-                              Failed
-                            </span>
-                          )}
+                          ) : (() => {
+                            const persisted = dispatchMap[cust.phone];
+                            if (!persisted) {
+                              return (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-zinc-800/80 text-zinc-400 border border-zinc-700/60">
+                                  {isChecked ? "Queued" : "Not Sent"}
+                                </span>
+                              );
+                            }
+                            if (persisted.status === "sent") {
+                              return (
+                                <div className="inline-flex flex-col items-end gap-0.5">
+                                  <div className="inline-flex items-center gap-1">
+                                    <span
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                                      title={`Sent ${persisted.templateName || ""} (${persisted.deliveryState || "sent"}) on ${new Date(persisted.updatedAt).toLocaleString()}`}
+                                    >
+                                      <CheckCircle2 className="h-3 w-3" />
+                                      Sent{persisted.deliveryState === "delivered" ? " ✓✓" : ""}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => onResetDispatch([cust.phone])}
+                                      title="Reset to Not Sent"
+                                      className="text-[9px] text-zinc-500 hover:text-zinc-300 px-1 cursor-pointer"
+                                    >
+                                      ↺
+                                    </button>
+                                  </div>
+                                  <span className="text-[9px] text-zinc-500 font-mono truncate max-w-[115px]">
+                                    {persisted.templateName || "Sent"}
+                                  </span>
+                                </div>
+                              );
+                            }
+                            return (
+                              <div className="inline-flex flex-col items-end gap-0.5">
+                                <div className="inline-flex items-center gap-1">
+                                  <span
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30"
+                                    title={persisted.error || "Send failed"}
+                                  >
+                                    <AlertCircle className="h-3 w-3" />
+                                    Failed
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => onResetDispatch([cust.phone])}
+                                    title="Reset to Not Sent"
+                                    className="text-[9px] text-zinc-500 hover:text-zinc-300 px-1 cursor-pointer"
+                                  >
+                                    ↺
+                                  </button>
+                                </div>
+                                {persisted.error && (
+                                  <span
+                                    className="text-[9px] text-rose-400/90 truncate max-w-[125px]"
+                                    title={persisted.error}
+                                  >
+                                    {persisted.error}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
                       </tr>
                     );
