@@ -55,7 +55,7 @@ function parseMetaErrorMessage(metaData: any, status: number): { error: string; 
   if (code === 131037) {
     return {
       error: "WhatsApp Display Name Needs Approval (#131037)",
-      hint: "Your registered phone number's Display Name is pending approval or needs review by Meta. Visit WhatsApp Manager > Phone Numbers to check your Display Name status. Once Meta approves the name (typically within 15 mins to a few hours), live messaging unlocks automatically.",
+      hint: "Error #131037 ('WhatsApp provided number needs display name approval') means the selected Phone Number ID is either Meta's free +1-555 WhatsApp-provided number with an unapproved display name, or your real number's certificate isn't bound yet. Open API Settings > '1. Check Status' & 'List WABA Numbers' to confirm your Phone Number ID points to your LIVE approved number and run 'Register & Sync'.",
     };
   }
 

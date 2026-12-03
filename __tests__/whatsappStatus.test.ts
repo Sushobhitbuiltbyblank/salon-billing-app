@@ -150,4 +150,48 @@ describe("WhatsApp Phone Status & Registration API (/api/whatsapp/status)", () =
     expect(json.success).toBe(false);
     expect(json.hint).toContain("#133005");
   });
+
+  it("lists all phone numbers under a WABA with account_mode and name_status", async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        data: [
+          {
+            id: "1001",
+            display_phone_number: "+1 555-123-4567",
+            verified_name: "Test Number",
+            name_status: "NONE",
+            account_mode: "SANDBOX",
+          },
+          {
+            id: "1002",
+            display_phone_number: "+91 72908 28680",
+            verified_name: "Belezia Salon Laxmi Nagar",
+            name_status: "APPROVED",
+            account_mode: "LIVE",
+          },
+        ],
+      }),
+    });
+    global.fetch = mockFetch as any;
+
+    const req = new Request("http://localhost/api/whatsapp/status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "list_numbers",
+        wabaId: "999888777",
+        apiToken: "test-token",
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.success).toBe(true);
+    expect(json.numbers).toHaveLength(2);
+    expect(json.numbers[1].name_status).toBe("APPROVED");
+    expect(json.numbers[1].account_mode).toBe("LIVE");
+  });
 });

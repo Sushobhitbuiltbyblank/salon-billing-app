@@ -162,10 +162,14 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
       code_verification_status?: string;
       quality_rating?: string;
       status?: string;
+      account_mode?: string;
     };
     error?: string;
     hint?: string;
   } | null>(null);
+  const [wabaNumbers, setWabaNumbers] = useState<any[]>([]);
+  const [wabaNumbersError, setWabaNumbersError] = useState<string | null>(null);
+  const [isListingNumbers, setIsListingNumbers] = useState(false);
   const [registerPin, setRegisterPin] = useState("");
   const [isRegistering, setIsRegistering] = useState(false);
   const [registerResult, setRegisterResult] = useState<{
@@ -657,6 +661,32 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
       });
     } finally {
       setIsCheckingStatus(false);
+    }
+  };
+
+  const handleListWabaNumbers = async () => {
+    setIsListingNumbers(true);
+    setWabaNumbersError(null);
+    try {
+      const res = await fetch("/api/whatsapp/status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "list_numbers",
+          wabaId: config.wabaId,
+          apiToken: config.apiToken,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setWabaNumbers(data.numbers || []);
+      } else {
+        setWabaNumbersError(data.hint || data.error || "Failed to list WABA phone numbers");
+      }
+    } catch (err: any) {
+      setWabaNumbersError(err?.message || "Network error listing WABA numbers");
+    } finally {
+      setIsListingNumbers(false);
     }
   };
 
@@ -2092,24 +2122,93 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
                       Check if Meta sees your Display Name as Approved, then run Registration to sync the certificate.
                     </p>
                   </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={isCheckingStatus}
-                    onClick={handleCheckPhoneStatus}
-                    className="shrink-0 border-purple-500/40 bg-purple-950/30 hover:bg-purple-900/50 text-purple-200 text-[11px] font-bold h-7 cursor-pointer"
-                  >
-                    {isCheckingStatus ? (
-                      <>
-                        <RefreshCw className="h-3 w-3 animate-spin mr-1" />
-                        Checking...
-                      </>
-                    ) : (
-                      "1. Check Status"
-                    )}
-                  </Button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={isListingNumbers}
+                      onClick={handleListWabaNumbers}
+                      className="border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 text-[10px] font-bold h-7 cursor-pointer"
+                      title="List all phone numbers in your WABA to verify which ID is Live & Approved"
+                    >
+                      {isListingNumbers ? "Listing..." : "List Numbers"}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={isCheckingStatus}
+                      onClick={handleCheckPhoneStatus}
+                      className="border-purple-500/40 bg-purple-950/30 hover:bg-purple-900/50 text-purple-200 text-[11px] font-bold h-7 cursor-pointer"
+                    >
+                      {isCheckingStatus ? (
+                        <>
+                          <RefreshCw className="h-3 w-3 animate-spin mr-1" />
+                          Checking...
+                        </>
+                      ) : (
+                        "1. Check Status"
+                      )}
+                    </Button>
+                  </div>
                 </div>
+
+                {/* WABA Numbers Switcher List */}
+                {wabaNumbersError && (
+                  <p className="text-[10px] text-rose-300 bg-rose-950/40 border border-rose-500/30 p-2 rounded">
+                    {wabaNumbersError}
+                  </p>
+                )}
+                {wabaNumbers.length > 0 && (
+                  <div className="p-2 rounded-lg bg-zinc-900 border border-zinc-700 space-y-1.5">
+                    <div className="text-[10px] font-bold text-zinc-400 uppercase">
+                      Phone Numbers in Your WABA (Click to Use):
+                    </div>
+                    {wabaNumbers.map((num: any) => {
+                      const isCurrent = config.phoneNumberId === String(num.id);
+                      return (
+                        <div
+                          key={num.id}
+                          className={`flex items-center justify-between gap-2 p-2 rounded-lg border text-[10px] font-mono ${
+                            isCurrent
+                              ? "bg-purple-950/50 border-purple-500 text-white"
+                              : "bg-zinc-950 border-zinc-800 text-zinc-300"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold text-white">
+                              {num.display_phone_number} • {num.verified_name || "No Verified Name"}
+                            </div>
+                            <div className="text-[9px] text-zinc-400">
+                              ID: {num.id} • Name:{" "}
+                              <span
+                                className={
+                                  num.name_status === "APPROVED"
+                                    ? "text-emerald-400 font-bold"
+                                    : "text-amber-300 font-bold"
+                                }
+                              >
+                                {num.name_status || "UNKNOWN"}
+                              </span>{" "}
+                              • Mode: {num.account_mode || "—"}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              saveConfig({ ...config, phoneNumberId: String(num.id) });
+                              setPhoneStatusData({ success: true, data: num });
+                            }}
+                            className="shrink-0 px-2 py-1 rounded bg-purple-600 hover:bg-purple-500 text-white font-bold cursor-pointer"
+                          >
+                            {isCurrent ? "Active" : "Use ID"}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {/* Live Phone Number Status Output */}
                 {phoneStatusData && (
@@ -2149,9 +2248,9 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
                             </span>
                           </div>
                           <div>
-                            <span className="text-zinc-500 block">Connection / Verification</span>
+                            <span className="text-zinc-500 block">Mode / Verification</span>
                             <span className="font-bold text-zinc-200">
-                              {phoneStatusData.data.status || "—"} / {phoneStatusData.data.code_verification_status || "—"}
+                              {phoneStatusData.data.account_mode || phoneStatusData.data.status || "—"} / {phoneStatusData.data.code_verification_status || "—"}
                             </span>
                           </div>
                         </div>

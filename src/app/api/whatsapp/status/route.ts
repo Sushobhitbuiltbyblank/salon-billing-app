@@ -3,8 +3,9 @@ import { NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
 
 interface StatusActionRequest {
-  action: "check" | "register";
+  action: "check" | "register" | "list_numbers";
   phoneNumberId?: string;
+  wabaId?: string;
   apiToken?: string;
   pin?: string;
 }
@@ -16,8 +17,66 @@ export async function POST(request: Request) {
 
     const phoneNumberId =
       body.phoneNumberId?.trim() || process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
+    const wabaId =
+      body.wabaId?.trim() || process.env.WHATSAPP_BUSINESS_ACCOUNT_ID?.trim();
     const apiToken =
       body.apiToken?.trim() || process.env.WHATSAPP_API_TOKEN?.trim();
+
+    if (action === "list_numbers") {
+      if (!wabaId || !apiToken) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Missing WABA ID or Access Token.",
+            hint: "Enter your WhatsApp Business Account ID (WABA ID) and Access Token in API Settings to list all phone numbers.",
+          },
+          { status: 400 }
+        );
+      }
+
+      const fields = [
+        "id",
+        "display_phone_number",
+        "verified_name",
+        "name_status",
+        "code_verification_status",
+        "quality_rating",
+        "status",
+        "account_mode",
+      ].join(",");
+
+      const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(
+        wabaId
+      )}/phone_numbers?fields=${fields}`;
+
+      const metaRes = await fetch(url, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${apiToken}` },
+      });
+      const metaData = await metaRes.json();
+
+      if (!metaRes.ok) {
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              metaData?.error?.message ||
+              `Meta Graph API returned HTTP ${metaRes.status}`,
+            hint:
+              metaData?.error?.error_user_msg ||
+              "Verify your WABA ID and ensure your token includes whatsapp_business_management.",
+            details: metaData,
+          },
+          { status: metaRes.status >= 500 ? 502 : 400 }
+        );
+      }
+
+      return NextResponse.json({
+        success: true,
+        action: "list_numbers",
+        numbers: Array.isArray(metaData?.data) ? metaData.data : [],
+      });
+    }
 
     if (!phoneNumberId || !apiToken) {
       return NextResponse.json(
@@ -39,6 +98,7 @@ export async function POST(request: Request) {
         "code_verification_status",
         "quality_rating",
         "status",
+        "account_mode",
       ].join(",");
 
       const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(
