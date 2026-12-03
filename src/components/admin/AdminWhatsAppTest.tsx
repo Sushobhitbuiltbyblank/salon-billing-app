@@ -148,6 +148,10 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
     hint?: string;
   } | null>(null);
 
+  // Live Webhook Delivery Receipts State
+  const [webhookEvents, setWebhookEvents] = useState<any[]>([]);
+  const [isLoadingWebhooks, setIsLoadingWebhooks] = useState(false);
+
   const messageTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Load saved config & logs on mount
@@ -429,6 +433,13 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
           responsePayload: data.responsePayload,
           clickToChatUrl: data.clickToChatUrl,
         });
+
+        // Automatically fetch async webhook delivery status after 3.5s for live Meta sends
+        if (config.provider === "meta") {
+          setTimeout(() => {
+            fetchWebhookEvents();
+          }, 3500);
+        }
       } else {
         setLastResult({
           success: false,
@@ -533,6 +544,20 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
       });
     } finally {
       setIsRegistering(false);
+    }
+  };
+
+  const fetchWebhookEvents = async () => {
+    setIsLoadingWebhooks(true);
+    try {
+      const res = await fetch("/api/whatsapp/webhook?recent=1");
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.events)) {
+        setWebhookEvents(data.events);
+      }
+    } catch {
+    } finally {
+      setIsLoadingWebhooks(false);
     }
   };
 
@@ -1313,6 +1338,23 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
                         Message ID: {lastResult.messageId} • Duration: {lastResult.durationMs}ms
                       </p>
                     )}
+                    {lastResult.success &&
+                      lastResult.responsePayload?.messages?.[0]?.message_status === "accepted" && (
+                        <div className="mt-2 p-2.5 rounded-lg bg-amber-950/30 border border-amber-500/30 text-amber-200 text-[11px] leading-relaxed space-y-1.5">
+                          <p>
+                            <strong>Note (&quot;accepted&quot; = Queued):</strong> Meta accepted the API payload. If the recipient does not receive it within 10 seconds, Meta rejects it asynchronously via Webhook (most commonly{" "}
+                            <strong>#131042 Missing Payment Method on WABA</strong> or <strong>#131049 Marketing Limit</strong>).
+                          </p>
+                          <button
+                            type="button"
+                            onClick={fetchWebhookEvents}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 text-[10px] font-bold cursor-pointer"
+                          >
+                            <RefreshCw className={`h-3 w-3 ${isLoadingWebhooks ? "animate-spin" : ""}`} />
+                            <span>Check Webhook Delivery Status</span>
+                          </button>
+                        </div>
+                      )}
                     {lastResult.clickToChatUrl && (
                       <a
                         href={lastResult.clickToChatUrl}
@@ -1388,7 +1430,10 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
                       {entry.status === "success" ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                           <CheckCircle2 className="h-3 w-3" />
-                          Delivered
+                          {entry.provider === "meta" &&
+                          entry.responsePayload?.messages?.[0]?.message_status === "accepted"
+                            ? "Accepted (Queued)"
+                            : "Delivered"}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30">
@@ -1428,6 +1473,86 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+      </Card>
+
+      {/* =========================================================================
+          WEBHOOK DELIVERY RECEIPTS & ASYNC ERROR INSPECTOR
+          ========================================================================= */}
+      <Card className="bg-zinc-900/90 border-zinc-800 p-4 sm:p-5 rounded-2xl shadow-xl space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <Terminal className="h-4 w-4 text-amber-400" />
+              <h3 className="text-sm font-bold text-white">Live Webhook Delivery Receipts</h3>
+            </div>
+            <p className="text-[11px] text-zinc-400 mt-0.5">
+              Shows asynchronous delivery statuses (<code>sent</code>, <code>delivered</code>, <code>read</code>, or <code>failed</code>) pushed by Meta to <code>/api/whatsapp/webhook</code>.
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={fetchWebhookEvents}
+            disabled={isLoadingWebhooks}
+            className="border-zinc-700 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 text-xs h-8 cursor-pointer shrink-0"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${isLoadingWebhooks ? "animate-spin" : ""}`} />
+            Refresh Receipts
+          </Button>
+        </div>
+
+        {webhookEvents.length === 0 ? (
+          <div className="text-center py-5 px-4 text-zinc-500 text-xs bg-zinc-950/40 rounded-xl border border-zinc-800/60 space-y-1">
+            <p>No recent webhook receipts cached in this server instance yet.</p>
+            <p className="text-[10px] text-zinc-500">
+              Tip: Ensure Webhook field <strong>messages</strong> is subscribed in Meta App Dashboard, then send a test or check <strong>Vercel Dashboard &gt; Logs</strong> for <code>[WhatsApp Webhook FAILED]</code>.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {webhookEvents.map((ev) => (
+              <div
+                key={ev.id}
+                className={`p-3 rounded-xl border text-xs ${
+                  ev.status === "failed" || (ev.errors && ev.errors.length > 0)
+                    ? "bg-rose-950/30 border-rose-500/40 text-rose-200"
+                    : "bg-zinc-950/70 border-zinc-800 text-zinc-300"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-mono text-[11px]">
+                    <span className="font-bold uppercase px-1.5 py-0.5 rounded bg-zinc-800 text-white">
+                      {ev.type === "message" ? "INCOMING MSG" : ev.status || "STATUS"}
+                    </span>
+                    <span className="text-zinc-400">To/From: {ev.recipientId || ev.from}</span>
+                  </div>
+                  <span className="text-[10px] text-zinc-500 font-mono">
+                    {new Date(ev.receivedAt).toLocaleTimeString()}
+                  </span>
+                </div>
+                {ev.errors && ev.errors.length > 0 && (
+                  <div className="mt-2 space-y-1 text-[11px]">
+                    {ev.errors.map((err: any, i: number) => (
+                      <div key={i} className="p-2 rounded bg-black/40 border border-rose-500/30">
+                        <p className="font-bold text-rose-300">
+                          Error #{err.code}: {err.title || err.message}
+                        </p>
+                        {err.error_data?.details && (
+                          <p className="text-zinc-400 text-[10px] mt-0.5">{err.error_data.details}</p>
+                        )}
+                        {err.hint && (
+                          <p className="text-amber-300 text-[10px] mt-1 font-medium">
+                            💡 {err.hint}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         )}
       </Card>

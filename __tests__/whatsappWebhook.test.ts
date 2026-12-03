@@ -112,6 +112,61 @@ describe("WhatsApp Webhook Endpoint (/api/whatsapp/webhook)", () => {
       expect(json.status).toBe("success");
     });
 
+    it("records failed status webhook errors (#131042) with diagnostic hint and exposes via ?recent=1", async () => {
+      const payload = {
+        object: "whatsapp_business_account",
+        entry: [
+          {
+            id: "102290129340398",
+            changes: [
+              {
+                value: {
+                  messaging_product: "whatsapp",
+                  statuses: [
+                    {
+                      id: "wamid.HBgMOTE4ODAyODA5Njc5",
+                      status: "failed",
+                      timestamp: "1764743600",
+                      recipient_id: "918802809679",
+                      errors: [
+                        {
+                          code: 131042,
+                          title: "Business eligibility payment issue",
+                        },
+                      ],
+                    },
+                  ],
+                },
+                field: "messages",
+              },
+            ],
+          },
+        ],
+      };
+
+      const postReq = new NextRequest("https://belezia-salon-billing-app.vercel.app/api/whatsapp/webhook", {
+        method: "POST",
+        body: JSON.stringify(payload),
+        headers: { "Content-Type": "application/json" },
+      });
+
+      const postRes = await POST(postReq);
+      expect(postRes.status).toBe(200);
+
+      const getReq = new NextRequest("https://belezia-salon-billing-app.vercel.app/api/whatsapp/webhook?recent=1", {
+        method: "GET",
+      });
+      const getRes = await GET(getReq);
+      expect(getRes.status).toBe(200);
+      const getJson = await getRes.json();
+      expect(getJson.success).toBe(true);
+      const latestFailed = getJson.events.find((e: any) => e.messageId === "wamid.HBgMOTE4ODAyODA5Njc5");
+      expect(latestFailed).toBeDefined();
+      expect(latestFailed.status).toBe("failed");
+      expect(latestFailed.errors[0].code).toBe(131042);
+      expect(latestFailed.errors[0].hint).toContain("Payment method missing");
+    });
+
     it("returns 404 for unknown object type", async () => {
       const req = new NextRequest("https://belezia-salon-billing-app.vercel.app/api/whatsapp/webhook", {
         method: "POST",

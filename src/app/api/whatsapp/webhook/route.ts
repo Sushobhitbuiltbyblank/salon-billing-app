@@ -4,13 +4,65 @@ export const dynamic = "force-dynamic";
 
 const DEFAULT_VERIFY_TOKEN = "belezia_whatsapp_webhook_2026";
 
+export interface WebhookEventRecord {
+  id: string;
+  receivedAt: string;
+  type: "status" | "message";
+  messageId?: string;
+  recipientId?: string;
+  status?: string;
+  errors?: Array<{
+    code?: number;
+    title?: string;
+    message?: string;
+    error_data?: { details?: string };
+    hint?: string;
+  }>;
+  pricingCategory?: string;
+  conversationOrigin?: string;
+  from?: string;
+  text?: string;
+}
+
+const recentWebhookEvents: WebhookEventRecord[] = [];
+
+function getAsyncDeliveryHint(code?: number): string | undefined {
+  switch (code) {
+    case 131042:
+      return "Payment method missing or billing issue on your WhatsApp Business Account (WABA). Add a valid card in Meta Business Settings > Billing Hub & assign it to your WhatsApp Account.";
+    case 131049:
+      return "Meta Per-User Marketing Limit reached for this recipient. Meta blocks repeated marketing messages to protect ecosystem health. Wait 24h or test a different WhatsApp number.";
+    case 131026:
+      return "Message undeliverable: Recipient number is not on WhatsApp, outdated WhatsApp app, or recipient blocked business chats.";
+    case 131053:
+      return "Media upload/download error: Meta could not fetch the header image/media URL. Ensure the URL is publicly accessible over HTTPS without redirects or auth.";
+    default:
+      return undefined;
+  }
+}
+
+function recordWebhookEvent(event: WebhookEventRecord) {
+  recentWebhookEvents.unshift(event);
+  if (recentWebhookEvents.length > 30) {
+    recentWebhookEvents.length = 30;
+  }
+}
+
 /**
  * Verification endpoint for Meta WhatsApp Business Platform webhooks
  * Meta sends: GET /api/whatsapp/webhook?hub.mode=subscribe&hub.challenge=1158201444&hub.verify_token=...
+ * Also serves recent webhook events for admin troubleshooting via ?recent=1
  */
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
+    if (searchParams.get("recent") === "1") {
+      return NextResponse.json({
+        success: true,
+        events: recentWebhookEvents,
+      });
+    }
+
     const mode = searchParams.get("hub.mode");
     const token = searchParams.get("hub.verify_token");
     const challenge = searchParams.get("hub.challenge");
@@ -71,18 +123,51 @@ export async function POST(request: NextRequest) {
                 text: textBody,
                 timestamp: msg.timestamp,
               });
+              recordWebhookEvent({
+                id: msg.id || `msg-${Date.now()}`,
+                receivedAt: new Date().toISOString(),
+                type: "message",
+                from,
+                text: textBody,
+              });
             }
 
-            // 2. Outgoing message status receipts (sent, delivered, read)
+            // 2. Outgoing message status receipts (sent, delivered, read, failed)
             const statuses = value.statuses || [];
             for (const st of statuses) {
-              console.log("[WhatsApp Webhook Status]", {
+              const enrichedErrors = Array.isArray(st.errors)
+                ? st.errors.map((e: any) => ({
+                    ...e,
+                    hint: getAsyncDeliveryHint(e?.code),
+                  }))
+                : undefined;
+
+              const statusPayload = {
                 messageId: st.id,
                 recipientId: st.recipient_id,
                 status: st.status,
+                errors: enrichedErrors,
                 pricingCategory: st.pricing?.category,
                 conversationOrigin: st.conversation?.origin?.type,
                 timestamp: st.timestamp,
+              };
+
+              if (st.status === "failed" || (enrichedErrors && enrichedErrors.length > 0)) {
+                console.error("[WhatsApp Webhook FAILED]", JSON.stringify(statusPayload));
+              } else {
+                console.log("[WhatsApp Webhook Status]", statusPayload);
+              }
+
+              recordWebhookEvent({
+                id: `${st.id || "st"}-${st.status || "unknown"}-${Date.now()}`,
+                receivedAt: new Date().toISOString(),
+                type: "status",
+                messageId: st.id,
+                recipientId: st.recipient_id,
+                status: st.status,
+                errors: enrichedErrors,
+                pricingCategory: st.pricing?.category,
+                conversationOrigin: st.conversation?.origin?.type,
               });
             }
           }
