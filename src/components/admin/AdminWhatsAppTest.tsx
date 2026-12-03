@@ -11,6 +11,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import { WhatsAppProductionCampaign } from "@/components/admin/WhatsAppProductionCampaign";
 import {
   MessageSquare,
   Send,
@@ -41,6 +42,7 @@ import {
   Plus,
   Trash2,
   Image as ImageIcon,
+  Users,
 } from "lucide-react";
 
 export interface WhatsAppApiConfig {
@@ -98,6 +100,9 @@ interface AdminWhatsAppTestProps {
 
 export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps) {
   const { customers, invoices, settings } = useApp();
+
+  // Console section toggle: Single Testing vs Production Filter & Broadcast
+  const [consoleSection, setConsoleSection] = useState<"single" | "production">("production");
 
   // Search & Selected Customer State
   const [searchQuery, setSearchQuery] = useState("");
@@ -723,8 +728,50 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
         </div>
       </div>
 
-      {/* MAIN 2-COLUMN LAYOUT: CONTACT SELECTOR (LEFT) + MESSAGE COMPOSER & PREVIEW (RIGHT) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      {/* SECTION SWITCHER: WHATSAPP PRODUCTION CAMPAIGN vs SINGLE TEST */}
+      <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-2xl bg-zinc-900/90 border border-zinc-800 w-fit">
+        <button
+          type="button"
+          onClick={() => setConsoleSection("production")}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            consoleSection === "production"
+              ? "bg-gradient-to-r from-emerald-600 to-green-600 text-white shadow-md shadow-emerald-600/20"
+              : "text-zinc-400 hover:text-white"
+          }`}
+        >
+          <Users className="h-3.5 w-3.5" />
+          <span>WhatsApp Production (Filter, Sort &amp; Send)</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setConsoleSection("single")}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            consoleSection === "single"
+              ? "bg-purple-600 text-white shadow-md shadow-purple-600/20"
+              : "text-zinc-400 hover:text-white"
+          }`}
+        >
+          <Zap className="h-3.5 w-3.5" />
+          <span>Single Send &amp; API Diagnostics</span>
+        </button>
+      </div>
+
+      {consoleSection === "production" ? (
+        <WhatsAppProductionCampaign
+          customers={customers || []}
+          invoices={invoices || []}
+          settings={settings}
+          config={config}
+          metaTemplates={metaTemplates}
+          isFetchingTemplates={isFetchingTemplates}
+          onFetchMetaTemplates={() => handleFetchMetaTemplates()}
+          onOpenConfig={() => setIsConfigOpen(true)}
+          onAddLog={addLog}
+          onRefreshWebhooks={fetchWebhookEvents}
+        />
+      ) : (
+        /* MAIN 2-COLUMN LAYOUT: CONTACT SELECTOR (LEFT) + MESSAGE COMPOSER & PREVIEW (RIGHT) */
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* =========================================================================
             LEFT COLUMN (5 COLS): CLIENT PICKER & RECIPIENT SETUP
             ========================================================================= */}
@@ -1627,6 +1674,7 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
           </Card>
         </div>
       </div>
+      )}
 
       {/* =========================================================================
           DISPATCH AUDIT LOG / TESTING HISTORY TABLE
