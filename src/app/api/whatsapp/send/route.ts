@@ -101,6 +101,14 @@ function parseMetaErrorMessage(metaData: any, status: number): { error: string; 
     };
   }
 
+  if (code === 132012 || err?.error_data?.details?.includes("Format mismatch")) {
+    const details = err?.error_data?.details || rawMsg;
+    return {
+      error: "Template Header Media Required (#132012)",
+      hint: `Meta error: ${details}. This template was approved with a Media Header (e.g. an Image). Under 'Header Media Type', select 'Image URL' and enter a public https:// image link before dispatching.`,
+    };
+  }
+
   return {
     error: rawMsg,
     hint: err?.error_user_msg || err?.error_data?.details || "Check your Meta Business Manager credentials.",
