@@ -914,13 +914,42 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
                     <input
                       type="text"
                       value={templateName}
-                      onChange={(e) => setTemplateName(e.target.value.toLowerCase().trim())}
-                      placeholder="Enter your approved template name (e.g. belezia_special_offer)"
+                      onChange={(e) => {
+                        const val = e.target.value.toLowerCase().trim();
+                        setTemplateName(val);
+                        if (val === "kanpeki_day") {
+                          setTemplateLanguage("en");
+                          setTemplateHeaderType("image");
+                          setTemplateHeaderMediaUrl(
+                            "https://belezia-salon-billing-app.vercel.app/images/kanpeki-day.jpg"
+                          );
+                          setTemplateVariables([]);
+                        }
+                      }}
+                      placeholder="Enter your approved template name (e.g. kanpeki_day)"
                       className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500"
                     />
-                    <p className="text-[10px] text-zinc-500 mt-1">
-                      ⚠️ <strong>Note:</strong> Do not use <code className="text-zinc-400">hello_world</code> on real phone numbers. Meta requires your own custom approved template name from WhatsApp Manager.
-                    </p>
+                    <div className="flex flex-wrap items-center gap-2 mt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTemplateName("kanpeki_day");
+                          setTemplateLanguage("en");
+                          setTemplateHeaderType("image");
+                          setTemplateHeaderMediaUrl(
+                            "https://belezia-salon-billing-app.vercel.app/images/kanpeki-day.jpg"
+                          );
+                          setTemplateVariables([]);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-purple-600/20 hover:bg-purple-600/40 text-purple-300 border border-purple-500/40 text-[10px] font-mono font-bold cursor-pointer"
+                      >
+                        <Sparkles className="h-2.5 w-2.5 text-amber-300" />
+                        <span>Preset: kanpeki_day (w/ Poster)</span>
+                      </button>
+                      <span className="text-[10px] text-zinc-500">
+                        (Do not use <code className="text-zinc-400">hello_world</code> on real numbers)
+                      </span>
+                    </div>
                   </div>
 
                   <div className="space-y-1">
@@ -998,6 +1027,10 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
                         <div className="flex flex-wrap items-center gap-1.5 pt-1">
                           <span className="text-[10px] text-zinc-500 mr-1">Salon assets:</span>
                           {[
+                            {
+                              label: "Kanpeki Day Poster",
+                              url: "https://belezia-salon-billing-app.vercel.app/images/kanpeki-day.jpg",
+                            },
                             {
                               label: "De-Tan Offer",
                               url: "https://belezia-salon-billing-app.vercel.app/images/products/dtan-service.jpg",
