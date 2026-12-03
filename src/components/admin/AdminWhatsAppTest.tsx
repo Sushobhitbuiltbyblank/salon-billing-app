@@ -47,6 +47,7 @@ export interface WhatsAppApiConfig {
   provider: "mock" | "meta" | "custom_webhook";
   apiToken: string;
   phoneNumberId: string;
+  wabaId?: string;
   apiUrl: string;
 }
 
@@ -54,8 +55,23 @@ const DEFAULT_CONFIG: WhatsAppApiConfig = {
   provider: "mock",
   apiToken: "",
   phoneNumberId: "",
+  wabaId: "",
   apiUrl: "",
 };
+
+export interface MetaTemplateItem {
+  id: string;
+  name: string;
+  status: string;
+  category: string;
+  language: string;
+  components?: Array<{
+    type: string;
+    format?: string;
+    text?: string;
+    buttons?: Array<{ type: string; text: string; url?: string; phone_number?: string }>;
+  }>;
+}
 
 export interface MessageLogEntry {
   id: string;
@@ -151,6 +167,16 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
   // Live Webhook Delivery Receipts State
   const [webhookEvents, setWebhookEvents] = useState<any[]>([]);
   const [isLoadingWebhooks, setIsLoadingWebhooks] = useState(false);
+
+  // Meta Approved Templates Sync State
+  const [metaTemplates, setMetaTemplates] = useState<MetaTemplateItem[]>([]);
+  const [isFetchingTemplates, setIsFetchingTemplates] = useState(false);
+  const [templatesError, setTemplatesError] = useState<{
+    error: string;
+    hint?: string;
+    requiresWabaId?: boolean;
+  } | null>(null);
+  const [selectedMetaTemplate, setSelectedMetaTemplate] = useState<MetaTemplateItem | null>(null);
 
   const messageTextareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -547,6 +573,86 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
     }
   };
 
+  const applyMetaTemplateToEditor = (tpl: MetaTemplateItem) => {
+    setSelectedMetaTemplate(tpl);
+    setTemplateName(tpl.name);
+    setTemplateLanguage(tpl.language || "en_US");
+
+    const headerComp = (tpl.components || []).find(
+      (c) => String(c.type || "").toUpperCase() === "HEADER"
+    );
+    const fmt = String(headerComp?.format || "").toUpperCase();
+    if (fmt === "IMAGE" || fmt === "VIDEO" || fmt === "DOCUMENT") {
+      const nextHeaderType = fmt.toLowerCase() as "image" | "video" | "document";
+      setTemplateHeaderType(nextHeaderType);
+      if (tpl.name === "kanpeki_day" && fmt === "IMAGE") {
+        setTemplateHeaderMediaUrl(
+          "https://belezia-salon-billing-app.vercel.app/images/kanpeki-day.jpg"
+        );
+      }
+    } else {
+      setTemplateHeaderType("none");
+    }
+
+    const bodyComp = (tpl.components || []).find(
+      (c) => String(c.type || "").toUpperCase() === "BODY"
+    );
+    const bodyText = bodyComp?.text || "";
+    const matches = Array.from(bodyText.matchAll(/\{\{(\d+)\}\}/g)).map((m) =>
+      Number(m[1])
+    );
+    const maxParam = matches.length > 0 ? Math.max(...matches) : 0;
+
+    if (maxParam === 0) {
+      setTemplateVariables([]);
+    } else {
+      const nextVars = Array.from({ length: maxParam }, (_, i) =>
+        i === 0 ? "{{name}}" : ""
+      );
+      setTemplateVariables(nextVars);
+    }
+  };
+
+  const handleFetchMetaTemplates = async (overrideWabaId?: string) => {
+    setIsFetchingTemplates(true);
+    setTemplatesError(null);
+    try {
+      const res = await fetch("/api/whatsapp/templates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          wabaId: overrideWabaId ?? config.wabaId,
+          phoneNumberId: config.phoneNumberId,
+          apiToken: config.apiToken,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        const sorted = [...(data.templates || [])].sort((a, b) => {
+          const aApp = String(a.status).toUpperCase() === "APPROVED" ? 0 : 1;
+          const bApp = String(b.status).toUpperCase() === "APPROVED" ? 0 : 1;
+          return aApp - bApp;
+        });
+        setMetaTemplates(sorted);
+        if (data.wabaId && !config.wabaId) {
+          saveConfig({ ...config, wabaId: data.wabaId });
+        }
+      } else {
+        setTemplatesError({
+          error: data.error || "Failed to fetch templates from Meta",
+          hint: data.hint,
+          requiresWabaId: Boolean(data.requiresWabaId),
+        });
+      }
+    } catch (err: any) {
+      setTemplatesError({
+        error: err?.message || "Network error fetching Meta templates",
+      });
+    } finally {
+      setIsFetchingTemplates(false);
+    }
+  };
+
   const fetchWebhookEvents = async () => {
     setIsLoadingWebhooks(true);
     try {
@@ -921,14 +1027,160 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
             {/* SEND MODE = TEMPLATE */}
             {sendMode === "template" && (
               <div className="space-y-4">
-                <div className="p-3 rounded-xl bg-purple-950/40 border border-purple-500/30 text-purple-200 text-xs flex items-start gap-2.5">
-                  <ShieldCheck className="h-4 w-4 text-purple-400 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-bold">Official Meta Approved Template Dispatch</p>
-                    <p className="text-[11px] text-zinc-400 mt-0.5">
-                      Approved marketing/utility templates bypass the 24-hour customer window and can be sent anytime.
-                    </p>
+                {/* FETCH APPROVED TEMPLATES FROM META GRAPH API */}
+                <div className="p-3.5 rounded-xl bg-purple-950/30 border border-purple-500/30 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-start gap-2.5">
+                      <ShieldCheck className="h-4 w-4 text-purple-400 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-bold text-xs text-purple-200">
+                          Fetch Approved Templates from Facebook / Meta
+                        </p>
+                        <p className="text-[10px] text-zinc-400 mt-0.5">
+                          Automatically loads your approved templates, language, header type, and exact parameter count.
+                        </p>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={isFetchingTemplates}
+                      onClick={() => handleFetchMetaTemplates()}
+                      className="shrink-0 bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-bold h-8 px-3 cursor-pointer"
+                    >
+                      {isFetchingTemplates ? (
+                        <>
+                          <RefreshCw className="h-3 w-3 animate-spin mr-1.5" />
+                          Fetching...
+                        </>
+                      ) : (
+                        <>
+                          <RefreshCw className="h-3 w-3 mr-1.5" />
+                          Fetch Meta Templates
+                        </>
+                      )}
+                    </Button>
                   </div>
+
+                  {/* Optional Inline WABA ID Input (shown if missing or requested by API) */}
+                  {(!config.wabaId || templatesError?.requiresWabaId) && (
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-2 border-t border-purple-500/20">
+                      <input
+                        type="text"
+                        value={config.wabaId || ""}
+                        onChange={(e) => saveConfig({ ...config, wabaId: e.target.value })}
+                        placeholder="WhatsApp Business Account ID (WABA ID — from Meta API Setup)"
+                        className="flex-1 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-[11px] font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500"
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={isFetchingTemplates || !config.wabaId?.trim()}
+                        onClick={() => handleFetchMetaTemplates(config.wabaId)}
+                        className="border-purple-500/40 text-purple-200 hover:bg-purple-900/40 text-[11px] font-bold h-8 cursor-pointer"
+                      >
+                        Load Using WABA ID
+                      </Button>
+                    </div>
+                  )}
+
+                  {templatesError && (
+                    <div className="p-2.5 rounded-lg bg-rose-950/40 border border-rose-500/40 text-rose-200 text-[11px] space-y-1">
+                      <p className="font-bold">{templatesError.error}</p>
+                      {templatesError.hint && (
+                        <p className="text-[10px] text-rose-300">{templatesError.hint}</p>
+                      )}
+                    </div>
+                  )}
+
+                  {metaTemplates.length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      <div className="flex items-center justify-between text-[10px] text-zinc-400">
+                        <span className="font-bold uppercase tracking-wider text-purple-300">
+                          Click a Template to Auto-Configure ({metaTemplates.length} loaded):
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
+                        {metaTemplates.map((tpl) => {
+                          const isSelected =
+                            templateName === tpl.name && templateLanguage === tpl.language;
+                          const isApproved = String(tpl.status).toUpperCase() === "APPROVED";
+                          const headerComp = (tpl.components || []).find(
+                            (c) => String(c.type).toUpperCase() === "HEADER"
+                          );
+                          const bodyComp = (tpl.components || []).find(
+                            (c) => String(c.type).toUpperCase() === "BODY"
+                          );
+                          const paramMatches = Array.from(
+                            (bodyComp?.text || "").matchAll(/\{\{(\d+)\}\}/g)
+                          );
+
+                          return (
+                            <button
+                              key={tpl.id || `${tpl.name}-${tpl.language}`}
+                              type="button"
+                              onClick={() => applyMetaTemplateToEditor(tpl)}
+                              className={`text-left p-2.5 rounded-xl border transition-all cursor-pointer space-y-1 ${
+                                isSelected
+                                  ? "bg-purple-600/25 border-purple-400 shadow-sm"
+                                  : "bg-zinc-950/80 border-zinc-800 hover:border-zinc-700"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="font-mono font-bold text-xs text-white truncate">
+                                  {tpl.name}
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
+                                    isApproved
+                                      ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                                      : "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                                  }`}
+                                >
+                                  {tpl.status}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-zinc-400 font-mono">
+                                <span className="bg-zinc-900 px-1.5 py-0.5 rounded">
+                                  {tpl.language}
+                                </span>
+                                <span className="bg-zinc-900 px-1.5 py-0.5 rounded">
+                                  {tpl.category}
+                                </span>
+                                {headerComp?.format && (
+                                  <span className="bg-purple-950/80 text-purple-300 px-1.5 py-0.5 rounded">
+                                    {headerComp.format} HEADER
+                                  </span>
+                                )}
+                                <span className="text-zinc-500">
+                                  {paramMatches.length} vars
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {selectedMetaTemplate && (
+                    <div className="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 text-[11px] space-y-1">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 block">
+                        Meta Template Text Preview ({selectedMetaTemplate.name})
+                      </span>
+                      {(selectedMetaTemplate.components || []).map((c, idx) =>
+                        c.text ? (
+                          <p key={idx} className="text-zinc-300 whitespace-pre-wrap leading-relaxed">
+                            <span className="text-[9px] font-mono uppercase text-purple-400 mr-1.5">
+                              [{c.type}]
+                            </span>
+                            {c.text}
+                          </p>
+                        ) : null
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -951,7 +1203,7 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
                           setTemplateVariables([]);
                         }
                       }}
-                      placeholder="Enter your approved template name (e.g. kanpeki_day)"
+                      placeholder="Enter or click Fetch Meta Templates above"
                       className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500"
                     />
                     <div className="flex flex-wrap items-center gap-2 mt-1">
@@ -990,6 +1242,9 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
                       <option value="en">en (English)</option>
                       <option value="hi">hi (Hindi)</option>
                       <option value="en_GB">en_GB (English UK)</option>
+                      {!["en_US", "en", "hi", "en_GB"].includes(templateLanguage) && (
+                        <option value={templateLanguage}>{templateLanguage}</option>
+                      )}
                     </select>
                     <p className="text-[10px] text-zinc-500">Must match template creation language.</p>
                   </div>
@@ -1610,6 +1865,18 @@ export function AdminWhatsAppTest({ standalone = false }: AdminWhatsAppTestProps
                   value={config.phoneNumberId}
                   onChange={(e) => setConfig({ ...config, phoneNumberId: e.target.value })}
                   placeholder="e.g. 109827364512345"
+                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-zinc-300 block mb-1">
+                  WhatsApp Business Account ID (WABA ID) <span className="text-zinc-500 font-normal">(for fetching templates)</span>
+                </label>
+                <input
+                  type="text"
+                  value={config.wabaId || ""}
+                  onChange={(e) => setConfig({ ...config, wabaId: e.target.value })}
+                  placeholder="e.g. 102290129340398 (found beside Phone Number ID in API Setup)"
                   className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500"
                 />
               </div>
