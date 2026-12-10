@@ -46,6 +46,10 @@ ALTER TABLE membership_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE membership_service_rules ENABLE ROW LEVEL SECURITY;
 ALTER TABLE memberships ENABLE ROW LEVEL SECURITY;
 
+GRANT ALL ON TABLE membership_settings TO anon, authenticated, service_role;
+GRANT ALL ON TABLE membership_service_rules TO anon, authenticated, service_role;
+GRANT ALL ON TABLE memberships TO anon, authenticated, service_role;
+
 DO $$
 BEGIN
     IF NOT EXISTS (
@@ -113,7 +117,7 @@ SELECT id, 'fixed_price', 160.00, true
 FROM catalog_items
 WHERE type = 'service'
   AND is_active = true
-  AND (LOWER(TRIM(name)) IN ('hair cut', 'haircut', 'cutting') OR LOWER(name) LIKE '%hair cut%' AND LOWER(name) NOT LIKE '%+%')
+  AND LOWER(TRIM(name)) IN ('hair cut', 'haircut', 'cutting')
 ON CONFLICT (service_id) DO NOTHING;
 
 -- 2) Shave -> ₹80 fixed price
@@ -125,12 +129,13 @@ WHERE type = 'service'
   AND LOWER(TRIM(name)) IN ('shave', 'shaving')
 ON CONFLICT (service_id) DO NOTHING;
 
--- 3) Facial, Clean up, and De-tan -> 5% off
+-- 3) Facial, Clean up, and De-tan -> 5% off (excluding bundled offer combos)
 INSERT INTO membership_service_rules (service_id, rule_type, rule_value, is_active)
 SELECT id, 'percentage_off', 5.00, true
 FROM catalog_items
 WHERE type = 'service'
   AND is_active = true
+  AND LOWER(TRIM(name)) NOT LIKE 'offer%'
   AND (
       LOWER(name) LIKE '%facial%'
       OR LOWER(name) LIKE '%clean up%'

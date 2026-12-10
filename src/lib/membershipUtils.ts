@@ -167,13 +167,8 @@ export function seedDefaultMembershipRules(
     if (!svc.id || seenServiceIds.has(svc.id)) continue;
     const lower = (svc.name || "").toLowerCase().trim();
 
-    // Cutting (exclude multi-service combos containing "+")
-    if (
-      (lower === "hair cut" ||
-        lower === "haircut" ||
-        lower === "cutting" ||
-        (lower.includes("hair cut") && !lower.includes("+")))
-    ) {
+    // Cutting (match standard cut, avoid overwriting Advance hair cut / multi-service combos)
+    if (lower === "hair cut" || lower === "haircut" || lower === "cutting") {
       seenServiceIds.add(svc.id);
       rules.push({
         id: `rule-${svc.id}`,
@@ -198,14 +193,15 @@ export function seedDefaultMembershipRules(
       continue;
     }
 
-    // Facial, Clean up, De-tan
+    // Facial, Clean up, De-tan (exclude bundled offer combos)
     if (
-      lower.includes("facial") ||
-      lower.includes("clean up") ||
-      lower.includes("cleanup") ||
-      lower.includes("cleansing") ||
-      lower.includes("detan") ||
-      lower.includes("de-tan")
+      !lower.startsWith("offer") &&
+      (lower.includes("facial") ||
+        lower.includes("clean up") ||
+        lower.includes("cleanup") ||
+        lower.includes("cleansing") ||
+        lower.includes("detan") ||
+        lower.includes("de-tan"))
     ) {
       seenServiceIds.add(svc.id);
       rules.push({
