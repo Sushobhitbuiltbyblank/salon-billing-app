@@ -2141,7 +2141,7 @@ export function AdminPortal() {
           ========================================================================= */}
       {activeAdminTab === "rewards" && (
         <div className="space-y-4 animate-in fade-in duration-200">
-          <AdminRewardsManagement initialSubTab="brand" isAdmin={true} />
+          <AdminRewardsManagement initialSubTab="claims" isAdmin={true} />
         </div>
       )}
 

@@ -41,7 +41,7 @@ interface AdminRewardsManagementProps {
 }
 
 export function AdminRewardsManagement({
-  initialSubTab = "brand",
+  initialSubTab = "claims",
   isAdmin = false,
 }: AdminRewardsManagementProps = {}) {
   const {
