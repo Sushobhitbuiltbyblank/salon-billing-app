@@ -4,28 +4,21 @@ import React, { useState, useEffect, useMemo } from "react";
 import { useApp } from "@/context/AppContext";
 import { SpinClaimRecord, removeProductQuantity } from "@/types/rewards";
 import {
-  getClaimRecords,
-  getLocalSpinLogs,
-  fetchServerClaimRecords,
   fetchServerClaimsPaginated,
   adminCreateClaim,
   adminUpdateClaim,
+  fetchServerBrandConfig,
 } from "@/lib/rewardStorage";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { QRCodeSVG } from "qrcode.react";
 import {
   Sparkles,
   Gift,
   Save,
   CheckCircle2,
   Search,
-  ExternalLink,
   Layers,
-  Star,
-  QrCode,
-  Eye,
   ShieldCheck,
   ShieldAlert,
   Copy,
@@ -40,7 +33,6 @@ import {
   MessageCircle,
   ShoppingBag,
   RotateCcw,
-  ArrowRight,
   ClipboardPaste,
   Trash2,
   RefreshCw,
@@ -49,17 +41,13 @@ import {
   Plus,
   Edit2,
   X,
-  Power,
 } from "lucide-react";
-import Link from "next/link";
 import { WheelInventoryManager } from "./WheelInventoryManager";
 import { BrandCampaignManager } from "./BrandCampaignManager";
 import { OfferVoucherCard } from "@/components/rewards/OfferVoucherCard";
-import { fetchServerWheelStatus, updateServerWheelStatus, fetchServerBrandConfig } from "@/lib/rewardStorage";
 import { DEFAULT_KANPEKI_CONFIG, SpinBrandConfig } from "@/types/rewards";
 import {
   LOREAL_EVENT_TERMS,
-  SALON_BOOKING_WHATSAPP,
   cleanPhoneNumber,
   getSalonBookingWhatsAppUrl,
 } from "@/lib/whatsapp";
@@ -80,7 +68,7 @@ interface VerificationDetails {
 }
 
 interface AdminRewardsManagementProps {
-  initialSubTab?: "brand" | "verify" | "pool" | "claims" | "gate";
+  initialSubTab?: "brand" | "verify" | "pool" | "claims";
   isAdmin?: boolean;
 }
 
@@ -89,9 +77,6 @@ export function AdminRewardsManagement({
   isAdmin = false,
 }: AdminRewardsManagementProps = {}) {
   const {
-    settings,
-    updateSettings,
-    setIsSpinWheelOpen,
     wheelInventory,
     verifyOfferById,
     catalog,
@@ -101,8 +86,7 @@ export function AdminRewardsManagement({
   } = useApp();
 
   const [claimLogs, setClaimLogs] = useState<SpinClaimRecord[]>([]);
-  const [activeSubTab, setActiveSubTab] = useState<"brand" | "verify" | "pool" | "claims" | "gate">(initialSubTab);
-  const [saveSuccess, setSaveSuccess] = useState(false);
+  const [activeSubTab, setActiveSubTab] = useState<"brand" | "verify" | "pool" | "claims">(initialSubTab);
   const [searchLog, setSearchLog] = useState("");
 
   // Pagination state (10 per page as requested)
@@ -137,47 +121,9 @@ export function AdminRewardsManagement({
       .catch(() => {});
   }, []);
 
-  // Verification Gate URLs
-  const [reviewUrl, setReviewUrl] = useState(settings.google_review_url || "");
-  const [instagramUrl, setInstagramUrl] = useState(settings.instagram_url || "");
-
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3000);
-  };
-
-  // Spin The Wheel Public Game Active State
-  const [isSpinActive, setIsSpinActive] = useState<boolean>(false);
-  const [isTogglingSpin, setIsTogglingSpin] = useState<boolean>(false);
-
-  useEffect(() => {
-    fetchServerWheelStatus()
-      .then((res) => {
-        setIsSpinActive(Boolean(res.isSpinActive));
-      })
-      .catch(() => {});
-  }, []);
-
-  const handleToggleSpinGame = async () => {
-    setIsTogglingSpin(true);
-    const nextState = !isSpinActive;
-    try {
-      const ok = await updateServerWheelStatus(nextState);
-      if (ok) {
-        setIsSpinActive(nextState);
-        showToast(
-          nextState
-            ? "🎉 Spin the Wheel game is now ENABLED publicly! Customers on belezia-offers can play."
-            : "🛑 Spin the Wheel game is now DISABLED. Customers on belezia-offers will see the Thank You page."
-        );
-      } else {
-        alert("Failed to update status. Please try again.");
-      }
-    } catch {
-      alert("Error updating status. Please check your network.");
-    } finally {
-      setIsTogglingSpin(false);
-    }
   };
 
   const [isLoadingClaims, setIsLoadingClaims] = useState(false);
@@ -337,9 +283,7 @@ export function AdminRewardsManagement({
   // Load latest claims on mount
   useEffect(() => {
     refreshClaims(1, "");
-    setReviewUrl(settings.google_review_url || "");
-    setInstagramUrl(settings.instagram_url || "");
-  }, [settings]);
+  }, []);
 
   // Refresh claims on-demand when opening the "claims" tab
   useEffect(() => {
@@ -479,17 +423,6 @@ export function AdminRewardsManagement({
     window.open(url, "_blank");
   };
 
-  // Save Verification URLs
-  const handleSaveGateUrls = () => {
-    updateSettings({
-      ...settings,
-      google_review_url: reviewUrl.trim(),
-      instagram_url: instagramUrl.trim(),
-    });
-    setSaveSuccess(true);
-    setTimeout(() => setSaveSuccess(false), 2500);
-  };
-
   // Claims for current page
   const filteredClaims = claimLogs;
 
@@ -570,20 +503,7 @@ export function AdminRewardsManagement({
           </span>
         </button>
 
-        {/* TAB 3: VERIFICATION GATE */}
-        <button
-          onClick={() => setActiveSubTab("gate")}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-            activeSubTab === "gate"
-              ? "bg-purple-600 text-white shadow-md shadow-purple-600/30 font-black"
-              : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60"
-          }`}
-        >
-          <QrCode className="h-4 w-4" />
-          <span>Verification Gate QR &amp; URLs</span>
-        </button>
-
-        {/* TAB 4: POOL STOCKS (LAST POSITION) */}
+        {/* TAB 3: POOL STOCKS (LAST POSITION) */}
         <button
           onClick={() => setActiveSubTab("pool")}
           className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
@@ -599,14 +519,6 @@ export function AdminRewardsManagement({
           </span>
         </button>
       </div>
-
-      {/* SAVE NOTIFICATION BANNER */}
-      {saveSuccess && (
-        <div className="p-3 rounded-xl bg-emerald-950/40 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center gap-2 animate-in fade-in">
-          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-          <span>Configuration saved successfully! Changes are live on all tablets and devices.</span>
-        </div>
-      )}
 
       {/* ========================================================================= */}
       {/* 0. BRAND & CAMPAIGN SETUP WORKBENCH */}
@@ -1166,159 +1078,6 @@ export function AdminRewardsManagement({
               </div>
             </div>
           )}
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* 4. VERIFICATION GATE QR CODES & SOCIAL PROFILES */}
-      {/* ========================================================================= */}
-      {activeSubTab === "gate" && (
-        <div className="space-y-4 max-w-2xl animate-in fade-in duration-200">
-          {/* CUSTOMER SPIN SHARE LINK CARD */}
-          <Card className="p-4 sm:p-5 bg-gradient-to-r from-purple-950/40 via-zinc-900 to-amber-950/40 border border-purple-500/40 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-amber-400" />
-                <h4 className="text-xs sm:text-sm font-bold text-white uppercase tracking-wider">
-                  Public Offers Domain &amp; Lucky Wheel Controller
-                </h4>
-              </div>
-              <Badge
-                variant="outline"
-                className={`text-[10px] font-bold px-2 py-0.5 ${
-                  isSpinActive
-                    ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
-                    : "bg-amber-500/20 text-amber-300 border-amber-500/40"
-                }`}
-              >
-                {isSpinActive ? "LIVE GAME ACTIVE" : "EVENT CONCLUDED (THANK YOU PAGE)"}
-              </Badge>
-            </div>
-
-            <p className="text-xs text-zinc-300 leading-relaxed">
-              {isSpinActive
-                ? "The spin the wheel game is currently LIVE. Customers visiting belezia-offers.vercel.app can spin the wheel and claim prize vouchers."
-                : "The event is currently marked as CONCLUDED. Customers visiting belezia-offers.vercel.app will see the celebratory Thank You & Instagram follow page."}
-            </p>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                onClick={handleToggleSpinGame}
-                disabled={isTogglingSpin}
-                className={`h-9 px-4 rounded-xl text-xs font-bold transition-all shadow-md cursor-pointer flex items-center gap-2 ${
-                  isSpinActive
-                    ? "bg-amber-600 hover:bg-amber-500 text-white shadow-amber-600/30"
-                    : "bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-600/30"
-                }`}
-              >
-                <Power className="h-3.5 w-3.5" />
-                <span>
-                  {isTogglingSpin
-                    ? "Updating..."
-                    : isSpinActive
-                    ? "Turn Off (Show Thank You Page)"
-                    : "Enable Spin the Wheel Game"}
-                </span>
-              </Button>
-
-              <a
-                href="https://belezia-offers.vercel.app/spin?preview=wheel"
-                target="_blank"
-                rel="noreferrer"
-                className="h-9 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white text-xs font-semibold border border-zinc-700 flex items-center gap-1.5 transition-colors cursor-pointer"
-                title="Preview the wheel game directly as admin"
-              >
-                <span>Preview Wheel</span>
-                <ExternalLink className="h-3 w-3 opacity-60" />
-              </a>
-            </div>
-
-            <div className="flex items-center gap-2 pt-1 border-t border-zinc-800">
-              <input
-                type="text"
-                readOnly
-                value="https://belezia-offers.vercel.app/spin"
-                className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-amber-300 focus:outline-none select-all"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  const url = "https://belezia-offers.vercel.app/spin";
-                  if (typeof navigator !== "undefined" && navigator.clipboard) {
-                    navigator.clipboard.writeText(url);
-                  }
-                  showToast("📋 Customer Spin Wheel link copied to clipboard!");
-                }}
-                className="px-3 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 shrink-0"
-              >
-                <Copy className="h-3.5 w-3.5" />
-                <span>Copy Link</span>
-              </button>
-            </div>
-          </Card>
-
-          <div className="bg-zinc-900/60 p-4 rounded-2xl border border-zinc-800">
-            <h3 className="text-sm font-bold text-white">Verification Gate Links &amp; QR Codes</h3>
-            <p className="text-xs text-zinc-400">
-              Configure the exact Google Review URL and Instagram profile that customers scan to unlock their rewards.
-            </p>
-          </div>
-
-          <Card className="p-5 bg-zinc-900/80 border border-zinc-800 space-y-4">
-            <div>
-              <label className="text-xs font-bold text-white flex items-center gap-1.5 mb-1.5">
-                <Star className="h-4 w-4 text-amber-400 fill-amber-400" />
-                <span>Google Reviews Rating URL</span>
-              </label>
-              <input
-                type="url"
-                value={reviewUrl}
-                onChange={(e) => setReviewUrl(e.target.value)}
-                placeholder="https://g.page/r/.../review"
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500"
-              />
-              <p className="text-[11px] text-zinc-500 mt-1">
-                Customers are prompted to scan this QR code or click the direct link to review Belezia on Google.
-              </p>
-            </div>
-
-            <div>
-              <label className="text-xs font-bold text-white flex items-center gap-1.5 mb-1.5">
-                <Sparkles className="h-4 w-4 text-pink-400" />
-                <span>Instagram Profile URL</span>
-              </label>
-              <input
-                type="url"
-                value={instagramUrl}
-                onChange={(e) => setInstagramUrl(e.target.value)}
-                placeholder="https://www.instagram.com/beleziasalonlaxminagar"
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500"
-              />
-              <p className="text-[11px] text-zinc-500 mt-1">
-                Customers scan this QR code to follow the salon’s official Instagram handle.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4 pt-2">
-              <div className="flex flex-col items-center bg-zinc-950 p-3 rounded-xl border border-zinc-800">
-                <QRCodeSVG value={reviewUrl || "https://belezia.com"} size={100} level="M" />
-                <span className="text-[10px] font-mono text-zinc-400 mt-2">Live Google Review QR</span>
-              </div>
-
-              <div className="flex flex-col items-center bg-zinc-950 p-3 rounded-xl border border-zinc-800">
-                <QRCodeSVG value={instagramUrl || "https://belezia.com"} size={100} level="M" />
-                <span className="text-[10px] font-mono text-zinc-400 mt-2">Live Instagram QR</span>
-              </div>
-            </div>
-
-            <div className="pt-2">
-              <Button variant="accent" onClick={handleSaveGateUrls} className="w-full gap-2 font-bold cursor-pointer">
-                <Save className="h-4 w-4" />
-                <span>Save Social Links &amp; QR Codes</span>
-              </Button>
-            </div>
-          </Card>
         </div>
       )}
 

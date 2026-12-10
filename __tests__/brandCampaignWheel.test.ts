@@ -42,7 +42,7 @@ describe("Lucky Wheel Brand Configuration & Live Inventory Decrement (Kanpeki)",
   it("should have correct Kanpeki default brand configuration and BZ-KANPEKI- prefix", () => {
     expect(DEFAULT_KANPEKI_CONFIG.brandName).toBe("Kanpeki");
     expect(DEFAULT_KANPEKI_CONFIG.offerPrefix).toBe("BZ-KANPEKI-");
-    expect(DEFAULT_KANPEKI_CONFIG.isSpinActive).toBe(true);
+    expect(DEFAULT_KANPEKI_CONFIG.isSpinActive).toBe(false);
     expect(DEFAULT_KANPEKI_CONFIG.eventName).toContain("Kanpeki");
     expect(DEFAULT_KANPEKI_CONFIG.disclaimerTerms).toContain("First-Come, First-Served");
     expect(DEFAULT_KANPEKI_CONFIG.eventDate).toBe("Saturday, December 5, 2026");

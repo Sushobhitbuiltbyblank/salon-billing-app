@@ -1,7 +1,6 @@
 export type SpinGameState =
   | "IDLE"
   | "SPINNING"
-  | "WON_PENDING_VERIFICATION"
   | "VERIFIED_AND_REVEALED";
 
 export type WheelItemCategory =
@@ -44,7 +43,7 @@ export const DEFAULT_KANPEKI_CONFIG: SpinBrandConfig = {
   eventDate: "Saturday, December 5, 2026",
   eventVenue: "Belezia Salon, Laxmi Nagar",
   offerPrefix: "BZ-KANPEKI-",
-  isSpinActive: true,
+  isSpinActive: false,
   instagramUrl: "https://www.instagram.com/beleziasalonlaxminagar/",
   instagramHandle: "@beleziasalonlaxminagar",
 };

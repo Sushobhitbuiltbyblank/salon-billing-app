@@ -38,7 +38,11 @@ export async function GET() {
       loadCloudWheelInventory(),
       loadCloudSpinSettings(),
     ]);
-    const brandConfig = spinSettings.brand_config || DEFAULT_KANPEKI_CONFIG;
+    const isSpinActive = Boolean(spinSettings.is_spin_active);
+    const brandConfig = {
+      ...(spinSettings.brand_config || DEFAULT_KANPEKI_CONFIG),
+      isSpinActive,
+    };
     if (brandConfig.eventDate && brandConfig.eventDate.includes("November 28")) {
       brandConfig.eventDate = "Saturday, December 5, 2026";
     }
@@ -47,7 +51,7 @@ export async function GET() {
         success: true,
         items,
         count: items.length,
-        is_spin_active: spinSettings.is_spin_active,
+        is_spin_active: isSpinActive,
         brand_config: brandConfig,
       },
       { headers: NO_CACHE_HEADERS }
@@ -59,8 +63,8 @@ export async function GET() {
         success: false,
         items: DEFAULT_KANPEKI_INVENTORY,
         count: DEFAULT_KANPEKI_INVENTORY.length,
-        is_spin_active: true,
-        brand_config: DEFAULT_KANPEKI_CONFIG,
+        is_spin_active: false,
+        brand_config: { ...DEFAULT_KANPEKI_CONFIG, isSpinActive: false },
       },
       { status: 500, headers: NO_CACHE_HEADERS }
     );
@@ -74,9 +78,20 @@ export async function POST(request: Request) {
 
     // 0. Update brand configuration & rules
     if (body.brand_config && typeof body.brand_config === "object") {
+      const nextActive =
+        typeof body.is_spin_active === "boolean"
+          ? body.is_spin_active
+          : typeof body.brand_config.isSpinActive === "boolean"
+          ? body.brand_config.isSpinActive
+          : undefined;
+      const normalizedBrand =
+        nextActive !== undefined
+          ? { ...body.brand_config, isSpinActive: nextActive }
+          : body.brand_config;
+
       await saveCloudSpinSettings({
-        brand_config: body.brand_config,
-        is_spin_active: typeof body.brand_config.isSpinActive === "boolean" ? body.brand_config.isSpinActive : undefined,
+        brand_config: normalizedBrand,
+        is_spin_active: nextActive,
       });
 
       // If items were also sent with brand config, save them as well
@@ -89,7 +104,8 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           success: true,
-          brand_config: body.brand_config,
+          brand_config: normalizedBrand,
+          is_spin_active: nextActive,
           items: savedItems,
         },
         { headers: NO_CACHE_HEADERS }

@@ -579,7 +579,10 @@ export async function validateOfferTokenServer(
  */
 export async function fetchServerWheelInventory(): Promise<WheelInventoryItem[]> {
   try {
-    const res = await fetch(getApiUrl("/api/wheel-inventory"), { cache: "no-store" });
+    const res = await fetch(getApiUrl(`/api/wheel-inventory?_t=${Date.now()}`), {
+      cache: "no-store",
+      headers: { "Cache-Control": "no-cache" },
+    });
     if (res.ok) {
       const json = await res.json();
       if (json.success && Array.isArray(json.items) && json.items.length > 0) {
@@ -598,12 +601,18 @@ export async function fetchServerWheelInventory(): Promise<WheelInventoryItem[]>
 /**
  * Fetch whether the Spin The Wheel game is actively enabled or in Event Concluded mode
  */
-export async function fetchServerWheelStatus(): Promise<{ isSpinActive: boolean }> {
+export async function fetchServerWheelStatus(): Promise<{ isSpinActive: boolean; brandName?: string }> {
   try {
-    const res = await fetch(getApiUrl("/api/wheel-inventory"), { cache: "no-store" });
+    const res = await fetch(getApiUrl(`/api/wheel-inventory?_t=${Date.now()}`), {
+      cache: "no-store",
+      headers: { "Cache-Control": "no-cache" },
+    });
     if (res.ok) {
       const json = await res.json();
-      return { isSpinActive: Boolean(json.is_spin_active) };
+      return {
+        isSpinActive: Boolean(json.is_spin_active),
+        brandName: json.brand_config?.brandName,
+      };
     }
   } catch {}
   return { isSpinActive: false };
@@ -632,12 +641,18 @@ export async function updateServerWheelStatus(isSpinActive: boolean): Promise<bo
  */
 export async function fetchServerBrandConfig(): Promise<SpinBrandConfig> {
   try {
-    const res = await fetch(getApiUrl("/api/wheel-inventory"), { cache: "no-store" });
+    const res = await fetch(getApiUrl(`/api/wheel-inventory?_t=${Date.now()}`), {
+      cache: "no-store",
+      headers: { "Cache-Control": "no-cache" },
+    });
     if (res.ok) {
       const json = await res.json();
       if (json.brand_config) {
         if (json.brand_config.eventDate && json.brand_config.eventDate.includes("November 28")) {
           json.brand_config.eventDate = "Saturday, December 5, 2026";
+        }
+        if (typeof json.is_spin_active === "boolean") {
+          json.brand_config.isSpinActive = json.is_spin_active;
         }
         return json.brand_config;
       }

@@ -1,5 +1,5 @@
 {
-  "is_spin_active": true,
+  "is_spin_active": false,
   "brand_config": {
     "brandName": "Kanpeki",
     "eventName": "Kanpeki Japanese Skin & Hair Rituals Event",
@@ -8,9 +8,9 @@
     "eventDate": "Saturday, December 5, 2026",
     "eventVenue": "Belezia Salon, Laxmi Nagar",
     "offerPrefix": "BZ-KANPEKI-",
-    "isSpinActive": true,
+    "isSpinActive": false,
     "instagramUrl": "https://www.instagram.com/beleziasalonlaxminagar/",
-    "instagramHandle": "@beleziasalonlaxminagar",
-    "updatedAt": "2026-11-18T09:10:12.588Z"
-  }
+    "instagramHandle": "@beleziasalonlaxminagar"
+  },
+  "updated_at": "2026-12-10T09:27:01.544Z"
 }

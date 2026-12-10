@@ -151,9 +151,16 @@ async function getSupabaseSystemData(): Promise<{
   wheel_inventory: WheelInventoryItem[];
   is_spin_active: boolean;
   brand_config?: SpinBrandConfig;
+  ok?: boolean;
 }> {
   if (!isSupabaseConfigured() || !supabase) {
-    return { claims: [], wheel_inventory: [], is_spin_active: false, brand_config: DEFAULT_KANPEKI_CONFIG };
+    return {
+      claims: [],
+      wheel_inventory: [],
+      is_spin_active: false,
+      brand_config: { ...DEFAULT_KANPEKI_CONFIG, isSpinActive: false },
+      ok: false,
+    };
   }
 
   try {
@@ -167,20 +174,27 @@ async function getSupabaseSystemData(): Promise<{
 
     let sysClaims: SpinClaimRecord[] = [];
     let sysInv: WheelInventoryItem[] = [];
-    let isSpinActive = true;
-    let brandConfig: SpinBrandConfig = DEFAULT_KANPEKI_CONFIG;
+    let isSpinActive = false;
+    let brandConfig: SpinBrandConfig = { ...DEFAULT_KANPEKI_CONFIG, isSpinActive: false };
 
     if (!error && data?.notes) {
       try {
         const parsed = JSON.parse(data.notes);
         sysClaims = sanitizeClaims(parsed.claims || []);
         sysInv = sanitizeWheelInventory(parsed.wheel_inventory || []);
-        isSpinActive = typeof parsed.is_spin_active === "boolean" ? parsed.is_spin_active : true;
+        isSpinActive =
+          typeof parsed.is_spin_active === "boolean"
+            ? parsed.is_spin_active
+            : typeof parsed.brand_config?.isSpinActive === "boolean"
+            ? parsed.brand_config.isSpinActive
+            : false;
         if (parsed.brand_config && typeof parsed.brand_config === "object") {
-          brandConfig = { ...DEFAULT_KANPEKI_CONFIG, ...parsed.brand_config };
+          brandConfig = { ...DEFAULT_KANPEKI_CONFIG, ...parsed.brand_config, isSpinActive };
           if (brandConfig.eventDate && brandConfig.eventDate.includes("November 28")) {
             brandConfig.eventDate = "Saturday, December 5, 2026";
           }
+        } else {
+          brandConfig = { ...DEFAULT_KANPEKI_CONFIG, isSpinActive };
         }
       } catch {}
     }
@@ -230,12 +244,19 @@ async function getSupabaseSystemData(): Promise<{
       wheel_inventory: sysInv.length > 0 ? sysInv : DEFAULT_KANPEKI_INVENTORY,
       is_spin_active: isSpinActive,
       brand_config: brandConfig,
+      ok: !error,
     };
   } catch (err) {
     console.warn("Error reading Supabase system spin data:", err);
   }
 
-  return { claims: [], wheel_inventory: [], is_spin_active: false, brand_config: DEFAULT_KANPEKI_CONFIG };
+  return {
+    claims: [],
+    wheel_inventory: [],
+    is_spin_active: false,
+    brand_config: { ...DEFAULT_KANPEKI_CONFIG, isSpinActive: false },
+    ok: false,
+  };
 }
 
 /**
@@ -258,8 +279,10 @@ async function saveSupabaseSystemData(payload: {
         : current.wheel_inventory;
     const isSpinActiveToSave =
       payload.is_spin_active !== undefined ? payload.is_spin_active : current.is_spin_active;
-    const brandConfigToSave =
-      payload.brand_config !== undefined ? payload.brand_config : (current.brand_config || DEFAULT_KANPEKI_CONFIG);
+    const brandConfigToSave: SpinBrandConfig = {
+      ...(payload.brand_config !== undefined ? payload.brand_config : (current.brand_config || DEFAULT_KANPEKI_CONFIG)),
+      isSpinActive: isSpinActiveToSave,
+    };
 
     const notesStr = JSON.stringify({
       claims: claimsToSave,
@@ -754,34 +777,57 @@ export async function saveCloudWheelInventory(items: WheelInventoryItem[]): Prom
 
 /**
  * Load whether the Spin The Wheel game is actively enabled or in Event Concluded mode,
- * and current brand & campaign configuration
+ * and current brand & campaign configuration.
+ * Always reads from Supabase (central source of truth) first to avoid stale per-instance /tmp caches.
  */
 export async function loadCloudSpinSettings(): Promise<{
   is_spin_active: boolean;
   brand_config: SpinBrandConfig;
 }> {
-  // 1. Try reading from disk / tmp
+  // 1. Supabase is the central source of truth across all devices and serverless instances
+  if (isSupabaseConfigured() && supabase) {
+    const sys = await getSupabaseSystemData();
+    if (sys.ok) {
+      const isSpinActive = Boolean(sys.is_spin_active);
+      const brandConfig: SpinBrandConfig = {
+        ...(sys.brand_config || DEFAULT_KANPEKI_CONFIG),
+        isSpinActive,
+      };
+      if (brandConfig.eventDate && (brandConfig.eventDate.includes("November 28") || brandConfig.eventDate.includes("October 31"))) {
+        brandConfig.eventDate = "Saturday, December 5, 2026";
+      }
+      safeWriteJson(LOCAL_SETTINGS_FILE, TMP_SETTINGS_FILE, {
+        is_spin_active: isSpinActive,
+        brand_config: brandConfig,
+        updated_at: new Date().toISOString(),
+      }).catch(() => {});
+      return {
+        is_spin_active: isSpinActive,
+        brand_config: brandConfig,
+      };
+    }
+  }
+
+  // 2. Fallback to disk / tmp only when Supabase is unavailable or errored
   const disk = await safeReadJson(LOCAL_SETTINGS_FILE, TMP_SETTINGS_FILE);
   if (disk && typeof disk.is_spin_active === "boolean") {
-    const brandConfig = disk.brand_config || DEFAULT_KANPEKI_CONFIG;
+    const isSpinActive = Boolean(disk.is_spin_active);
+    const brandConfig: SpinBrandConfig = {
+      ...(disk.brand_config || DEFAULT_KANPEKI_CONFIG),
+      isSpinActive,
+    };
     if (brandConfig.eventDate && (brandConfig.eventDate.includes("November 28") || brandConfig.eventDate.includes("October 31"))) {
       brandConfig.eventDate = "Saturday, December 5, 2026";
     }
     return {
-      is_spin_active: disk.is_spin_active,
+      is_spin_active: isSpinActive,
       brand_config: brandConfig,
     };
   }
 
-  // 2. Fallback to Supabase system record
-  const sys = await getSupabaseSystemData();
-  const brandConfig = sys.brand_config || DEFAULT_KANPEKI_CONFIG;
-  if (brandConfig.eventDate && (brandConfig.eventDate.includes("November 28") || brandConfig.eventDate.includes("October 31"))) {
-    brandConfig.eventDate = "Saturday, December 5, 2026";
-  }
   return {
-    is_spin_active: Boolean(sys.is_spin_active),
-    brand_config: brandConfig,
+    is_spin_active: false,
+    brand_config: { ...DEFAULT_KANPEKI_CONFIG, isSpinActive: false },
   };
 }
 
@@ -800,7 +846,10 @@ export async function saveCloudSpinSettings(settings: {
       : settings.brand_config?.isSpinActive !== undefined
       ? settings.brand_config.isSpinActive
       : current.is_spin_active;
-  const nextBrand = settings.brand_config || current.brand_config || DEFAULT_KANPEKI_CONFIG;
+  const nextBrand: SpinBrandConfig = {
+    ...(settings.brand_config || current.brand_config || DEFAULT_KANPEKI_CONFIG),
+    isSpinActive: nextIsActive,
+  };
   if (nextBrand.eventDate && nextBrand.eventDate.includes("November 28")) {
     nextBrand.eventDate = "Saturday, December 5, 2026";
   }

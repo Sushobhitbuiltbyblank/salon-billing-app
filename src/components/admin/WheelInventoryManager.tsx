@@ -3,7 +3,7 @@
 import React, { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
 import { useApp } from "@/context/AppContext";
-import { WheelInventoryItem, WheelItemCategory, DEFAULT_WHEEL_INVENTORY, removeProductQuantity } from "@/types/rewards";
+import { WheelInventoryItem, WheelItemCategory, removeProductQuantity } from "@/types/rewards";
 import { generateUUID } from "@/lib/utils";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -29,9 +29,9 @@ import {
   Save,
   RotateCcw,
   Layers,
-  Filter,
-  Radio,
   Power,
+  Copy,
+  Check,
 } from "lucide-react";
 import { fetchServerWheelStatus, updateServerWheelStatus } from "@/lib/rewardStorage";
 
@@ -72,7 +72,6 @@ export function WheelInventoryManager({ standalone = false }: WheelInventoryMana
     deleteWheelInventoryItem,
     resetWheelInventory,
     settings,
-    setIsSpinWheelOpen,
     refreshData,
   } = useApp();
 
@@ -108,6 +107,7 @@ export function WheelInventoryManager({ standalone = false }: WheelInventoryMana
   // Spin The Wheel Game Public Activation State
   const [isSpinActive, setIsSpinActive] = useState<boolean>(false);
   const [isTogglingSpin, setIsTogglingSpin] = useState<boolean>(false);
+  const [copiedLink, setCopiedLink] = useState<boolean>(false);
 
   useEffect(() => {
     fetchServerWheelStatus()
@@ -412,6 +412,31 @@ export function WheelInventoryManager({ standalone = false }: WheelInventoryMana
               <ExternalLink className="h-3 w-3 opacity-60" />
             </a>
           </div>
+        </div>
+
+        <div className="flex items-center gap-2 pt-2 border-t border-zinc-800/80">
+          <input
+            type="text"
+            readOnly
+            value="https://belezia-offers.vercel.app/spin"
+            className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-amber-300 focus:outline-none select-all"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              const url = "https://belezia-offers.vercel.app/spin";
+              if (typeof navigator !== "undefined" && navigator.clipboard) {
+                navigator.clipboard.writeText(url);
+              }
+              setCopiedLink(true);
+              setTimeout(() => setCopiedLink(false), 2000);
+              showNotification("📋 Customer Spin Wheel link copied to clipboard!");
+            }}
+            className="px-3 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 shrink-0"
+          >
+            {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-300" /> : <Copy className="h-3.5 w-3.5" />}
+            <span>{copiedLink ? "Copied" : "Copy Link"}</span>
+          </button>
         </div>
       </Card>
 

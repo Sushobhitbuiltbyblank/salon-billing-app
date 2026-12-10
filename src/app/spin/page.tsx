@@ -4,7 +4,7 @@ import React, { useState, useEffect, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { EventConcludedView } from "@/components/rewards/EventConcludedView";
 import { SpinTheWheel } from "@/components/rewards/SpinTheWheel";
-import { fetchServerWheelStatus, fetchServerBrandConfig } from "@/lib/rewardStorage";
+import { fetchServerWheelStatus } from "@/lib/rewardStorage";
 import { Sparkles } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -41,13 +41,15 @@ function SpinPageContent() {
         return;
       }
 
-      // Check whether the game is enabled in cloud admin and get brand name
-      Promise.all([fetchServerWheelStatus(), fetchServerBrandConfig()])
-        .then(([statusRes, brandRes]) => {
+      // Check whether the game is enabled in cloud admin and get brand name in a single fresh request
+      fetchServerWheelStatus()
+        .then((statusRes) => {
           setIsSpinActive(Boolean(statusRes.isSpinActive));
-          if (brandRes?.brandName) setBrandName(brandRes.brandName);
+          if (statusRes.brandName) setBrandName(statusRes.brandName);
         })
-        .catch(() => {})
+        .catch(() => {
+          setIsSpinActive(false);
+        })
         .finally(() => {
           setCheckingStatus(false);
         });
