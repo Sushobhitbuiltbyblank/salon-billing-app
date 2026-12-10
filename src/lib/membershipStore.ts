@@ -10,10 +10,21 @@ import {
 import { supabase, isSupabaseConfigured } from "@/lib/supabaseClient";
 import {
   DEFAULT_MEMBERSHIP_SETTINGS,
+  findDuplicateMembership,
   generateNextMemberCardId,
   seedDefaultMembershipRules,
 } from "@/lib/membershipUtils";
+import { normalizePhoneNumber } from "@/lib/customerUtils";
 import { DEFAULT_CATALOG } from "@/lib/storage";
+
+export class DuplicateMembershipError extends Error {
+  existingMembership: MembershipRecord;
+  constructor(message: string, existingMembership: MembershipRecord) {
+    super(message);
+    this.name = "DuplicateMembershipError";
+    this.existingMembership = existingMembership;
+  }
+}
 
 export const SYSTEM_MEMBERSHIP_DATA_ID = "00000000-0000-0000-0000-000000000096";
 export const SYSTEM_MEMBERSHIP_NAME = "__SYSTEM_MEMBERSHIP_DATA__";
@@ -328,15 +339,101 @@ export async function deleteMembershipRuleStore(serviceIdOrRuleId: string): Prom
   return current.rules;
 }
 
+async function checkDuplicateMembershipOnServer(input: {
+  id?: string;
+  customer_id: string;
+  phone?: string;
+  memberships: MembershipRecord[];
+}): Promise<MembershipRecord | null> {
+  if (!Array.isArray(input.memberships) || input.memberships.length === 0) {
+    return null;
+  }
+
+  let customerRows: Array<{ id: string; phone: string }> = [];
+  if (isSupabaseConfigured() && supabase) {
+    try {
+      // Collect existing member customer_ids + target customer_id + matching phone rows
+      const memberCustomerIds = Array.from(
+        new Set(input.memberships.map((m) => m.customer_id).concat(input.customer_id))
+      ).filter(Boolean);
+
+      if (memberCustomerIds.length > 0) {
+        const { data } = await supabase
+          .from("customers")
+          .select("id, phone")
+          .in("id", memberCustomerIds);
+        if (Array.isArray(data)) {
+          customerRows = data as Array<{ id: string; phone: string }>;
+        }
+      }
+
+      let cleanPhone = normalizePhoneNumber(input.phone);
+      if ((!cleanPhone || cleanPhone.length < 7) && input.customer_id) {
+        const matched = customerRows.find((c) => c.id === input.customer_id);
+        cleanPhone = normalizePhoneNumber(matched?.phone);
+      }
+
+      if (cleanPhone && cleanPhone.length >= 7) {
+        const { data: phoneMatches } = await supabase
+          .from("customers")
+          .select("id, phone")
+          .ilike("phone", `%${cleanPhone}%`);
+        if (Array.isArray(phoneMatches)) {
+          for (const row of phoneMatches as Array<{ id: string; phone: string }>) {
+            if (!customerRows.some((c) => c.id === row.id)) {
+              customerRows.push(row);
+            }
+          }
+        }
+      }
+      // Also include any normalized phone cached on fallback membership records
+      for (const m of input.memberships) {
+        const cachedPhone = (m as any).customer_phone;
+        if (m.customer_id && cachedPhone && !customerRows.some((c) => c.id === m.customer_id)) {
+          customerRows.push({ id: m.customer_id, phone: cachedPhone });
+        }
+      }
+    } catch {}
+  } else {
+    for (const m of input.memberships) {
+      const cachedPhone = (m as any).customer_phone;
+      if (m.customer_id && cachedPhone) {
+        customerRows.push({ id: m.customer_id, phone: cachedPhone });
+      }
+    }
+  }
+
+  return findDuplicateMembership(
+    { id: input.id, customer_id: input.customer_id, phone: input.phone },
+    input.memberships,
+    customerRows
+  );
+}
+
 export async function createOrRenewMembershipStore(input: {
   id?: string;
   customer_id: string;
+  phone?: string;
   start_date: string;
   expiry_date: string;
   fee_paid: number;
   member_card_id?: string;
 }): Promise<{ membership: MembershipRecord; memberships: MembershipRecord[] }> {
   const currentData = await loadMembershipData();
+  const duplicate = await checkDuplicateMembershipOnServer({
+    id: input.id,
+    customer_id: input.customer_id,
+    phone: input.phone,
+    memberships: currentData.memberships,
+  });
+
+  if (duplicate) {
+    throw new DuplicateMembershipError(
+      `Only one Salon Membership is allowed per customer/number (Existing Card: ${duplicate.member_card_id}). Use Renew to extend it.`,
+      duplicate
+    );
+  }
+
   const memberCardId =
     input.member_card_id?.trim() || generateNextMemberCardId(currentData.memberships);
 
@@ -356,6 +453,22 @@ export async function createOrRenewMembershipStore(input: {
       .select("*")
       .maybeSingle();
 
+    if (error && String(error.code) === "23505") {
+      const fresh = await loadMembershipData();
+      const existing = fresh.memberships.find((m) => m.customer_id === input.customer_id) || {
+        id: input.id || "",
+        member_card_id: memberCardId,
+        customer_id: input.customer_id,
+        start_date: input.start_date,
+        expiry_date: input.expiry_date,
+        fee_paid: input.fee_paid,
+      };
+      throw new DuplicateMembershipError(
+        `Only one Salon Membership is allowed per customer/number (Existing Card: ${existing.member_card_id}). Use Renew to extend it.`,
+        existing
+      );
+    }
+
     if (!error && data) {
       const saved: MembershipRecord = {
         id: data.id,
@@ -372,11 +485,26 @@ export async function createOrRenewMembershipStore(input: {
   }
 
   const fallback = await loadFallbackSystemData();
-  const saved: MembershipRecord = {
+  const fallbackDup = await checkDuplicateMembershipOnServer({
+    id: input.id,
+    customer_id: input.customer_id,
+    phone: input.phone,
+    memberships: fallback.memberships,
+  });
+  if (fallbackDup) {
+    throw new DuplicateMembershipError(
+      `Only one Salon Membership is allowed per customer/number (Existing Card: ${fallbackDup.member_card_id}). Use Renew to extend it.`,
+      fallbackDup
+    );
+  }
+
+  const normalizedInputPhone = normalizePhoneNumber(input.phone);
+  const saved: MembershipRecord & { customer_phone?: string } = {
     id: input.id || crypto.randomUUID(),
     member_card_id:
       input.member_card_id?.trim() || generateNextMemberCardId(fallback.memberships),
     customer_id: input.customer_id,
+    ...(normalizedInputPhone ? { customer_phone: normalizedInputPhone } : {}),
     start_date: input.start_date,
     expiry_date: input.expiry_date,
     fee_paid: Math.max(0, Number(input.fee_paid) || 0),

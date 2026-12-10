@@ -134,6 +134,111 @@ export function findCustomerMembership(
 }
 
 /**
+ * Checks whether a customer (by customer_id) or phone number (across all customers)
+ * already owns another membership record (excluding params.id when renewing/updating).
+ */
+export function findDuplicateMembership(
+  params: { id?: string; customer_id?: string; phone?: string },
+  memberships: MembershipRecord[],
+  allCustomers: Array<Pick<Customer, "id" | "phone">> = []
+): MembershipRecord | null {
+  if (!Array.isArray(memberships) || memberships.length === 0) {
+    return null;
+  }
+
+  const candidateIds = new Set<string>();
+  if (params.customer_id) {
+    candidateIds.add(params.customer_id);
+  }
+
+  let cleanPhone = normalizePhoneNumber(params.phone);
+  if ((!cleanPhone || cleanPhone.length < 7) && params.customer_id) {
+    const matchedCustomer = allCustomers.find((c) => c.id === params.customer_id);
+    cleanPhone = normalizePhoneNumber(matchedCustomer?.phone);
+  }
+
+  if (cleanPhone && cleanPhone.length >= 7) {
+    for (const c of allCustomers) {
+      if (c.id && normalizePhoneNumber(c.phone) === cleanPhone) {
+        candidateIds.add(c.id);
+      }
+    }
+  }
+
+  if (candidateIds.size === 0) {
+    return null;
+  }
+
+  return (
+    memberships.find(
+      (m) => candidateIds.has(m.customer_id) && (!params.id || m.id !== params.id)
+    ) || null
+  );
+}
+
+/**
+ * Checks whether a catalog item or invoice line item is the billable "Salon Membership" retail product.
+ */
+export function isSalonMembershipItem(
+  item: { id?: string; item_id?: string; name?: string; item_name?: string } | null | undefined
+): boolean {
+  if (!item) return false;
+  if (item.id === SALON_MEMBERSHIP_ITEM_ID || item.item_id === SALON_MEMBERSHIP_ITEM_ID) {
+    return true;
+  }
+  const cleanName = String(item.name || item.item_name || "")
+    .toLowerCase()
+    .trim();
+  return cleanName === "salon membership";
+}
+
+/**
+ * Validates whether a customer can purchase "Salon Membership" via POS billing.
+ * Returns { allowed: false, reason, existingMembership? } if already a member (or missing phone at checkout).
+ */
+export function checkMembershipPurchaseEligibility(params: {
+  customer: Partial<Customer> | null | undefined;
+  memberships: MembershipRecord[];
+  allCustomers?: Array<Pick<Customer, "id" | "phone">>;
+  requireCustomerPhone?: boolean;
+}): {
+  allowed: boolean;
+  reason?: string;
+  existingMembership?: MembershipRecord | null;
+} {
+  const { customer, memberships, allCustomers = [], requireCustomerPhone = false } = params;
+
+  const existing = findDuplicateMembership(
+    { customer_id: customer?.id, phone: customer?.phone },
+    memberships,
+    allCustomers
+  );
+
+  if (existing) {
+    const validTill = formatMembershipDate(existing.expiry_date) || existing.expiry_date;
+    return {
+      allowed: false,
+      existingMembership: existing,
+      reason: `Already have membership till ${validTill} (Card ID: ${existing.member_card_id}). Cannot purchase Salon Membership again.`,
+    };
+  }
+
+  if (requireCustomerPhone) {
+    const cleanPhone = normalizePhoneNumber(customer?.phone);
+    if (!customer || (!cleanPhone || cleanPhone.length < 7)) {
+      return {
+        allowed: false,
+        existingMembership: null,
+        reason:
+          "Please select a customer or enter their mobile number before creating a Salon Membership invoice.",
+      };
+    }
+  }
+
+  return { allowed: true, existingMembership: null };
+}
+
+/**
  * Computes member reference rate for display in the Member Service Rate Chart.
  */
 export function calculateMemberRatePreview(

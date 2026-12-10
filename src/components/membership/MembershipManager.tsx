@@ -25,17 +25,14 @@ import {
   Copy,
   Check,
   Sparkles,
-  UserPlus,
-  UserCheck,
-  Calendar,
-  Phone,
-  User,
   Trash2,
   Save,
   Tag,
   AlertTriangle,
+  Receipt,
+  ShoppingBag,
 } from "lucide-react";
-import { formatCurrency, generateUUID } from "@/lib/utils";
+import { formatCurrency } from "@/lib/utils";
 import { normalizePhoneNumber, unifyCustomerList } from "@/lib/customerUtils";
 import {
   calculateMemberRatePreview,
@@ -52,7 +49,6 @@ export function MembershipManager() {
   const {
     customers,
     invoices,
-    saveCustomer,
     catalog,
     settings,
     currentUser,
@@ -65,6 +61,7 @@ export function MembershipManager() {
     allotMembership,
     deleteMembership,
     refreshMemberships,
+    setActiveTab,
   } = useApp();
 
   const isAdmin = currentUser?.role === "admin";
@@ -90,38 +87,9 @@ export function MembershipManager() {
     return map;
   }, [allCustomers]);
 
-  // ============================================================================
-  // TAB A: ADD / ALLOT MEMBERSHIP FORM STATE
-  // ============================================================================
-  const [customerMode, setCustomerMode] = useState<"existing" | "new">("existing");
-  const [custPickerQuery, setCustPickerQuery] = useState("");
-  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
-
-  const [newCustName, setNewCustName] = useState("");
-  const [newCustPhone, setNewCustPhone] = useState("");
-  const [newCustGender, setNewCustGender] = useState<"female" | "male" | "other">("male");
-
   const todayStr = getTodayDateString();
-  const [startDate, setStartDate] = useState<string>(todayStr);
-  const [expiryDate, setExpiryDate] = useState<string>(() =>
-    computeExpiryDate(todayStr, membershipSettings.duration_days || 365)
-  );
-  const [expiryManuallyEdited, setExpiryManuallyEdited] = useState(false);
-  const [feePaid, setFeePaid] = useState<string>(() =>
-    String(membershipSettings.membership_fee ?? 100)
-  );
-  const [isAllotting, setIsAllotting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
 
-  // Sync defaults when membershipSettings changes
-  useEffect(() => {
-    setFeePaid(String(membershipSettings.membership_fee ?? 100));
-    if (!expiryManuallyEdited) {
-      setExpiryDate(computeExpiryDate(startDate, membershipSettings.duration_days || 365));
-    }
-  }, [membershipSettings.membership_fee, membershipSettings.duration_days]);
-
-  // Newly allotted card banner
+  // Updated/renewed card banner
   const [allottedBanner, setAllottedBanner] = useState<{
     membership: MembershipRecord;
     customerName: string;
@@ -133,112 +101,6 @@ export function MembershipManager() {
     () => generateNextMemberCardId(memberships),
     [memberships]
   );
-
-  // Filtered existing customer suggestions
-  const existingCustomerMatches = useMemo(() => {
-    const q = custPickerQuery.trim().toLowerCase();
-    if (!q) return allCustomers.slice(0, 8);
-    const digits = q.replace(/\D/g, "");
-    return allCustomers
-      .filter((c) => {
-        const nameMatch = c.name?.toLowerCase().includes(q);
-        const cleanP = normalizePhoneNumber(c.phone);
-        const phoneMatch =
-          (c.phone && c.phone.includes(q)) || (digits && cleanP.includes(digits));
-        return Boolean(nameMatch || phoneMatch);
-      })
-      .slice(0, 8);
-  }, [custPickerQuery, allCustomers]);
-
-  const handleStartDateChange = (val: string) => {
-    setStartDate(val);
-    if (!expiryManuallyEdited && val) {
-      setExpiryDate(computeExpiryDate(val, membershipSettings.duration_days || 365));
-    }
-  };
-
-  const handleAllotSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-
-    let targetCustomer: Customer | null = selectedCustomer;
-
-    if (customerMode === "existing") {
-      if (!targetCustomer) {
-        setFormError("Please search and select an existing customer, or switch to Add New Customer.");
-        return;
-      }
-      // Ensure selected customer exists in CRM storage/Supabase before linking FK
-      const savedCust = await saveCustomer({
-        ...targetCustomer,
-        id: targetCustomer.id || generateUUID(),
-        phone: normalizePhoneNumber(targetCustomer.phone) || targetCustomer.phone,
-        gender: targetCustomer.gender || "unspecified",
-      });
-      targetCustomer = savedCust;
-    } else {
-      const cleanName = newCustName.trim();
-      const cleanPhone = newCustPhone.replace(/\D/g, "").slice(0, 10);
-      if (!cleanName) {
-        setFormError("Customer full name is required.");
-        return;
-      }
-      if (cleanPhone.length !== 10) {
-        setFormError("Valid 10-digit mobile number is required.");
-        return;
-      }
-      // Reuse existing customer profile if phone already registered
-      const existingByPhone = allCustomers.find(
-        (c) => normalizePhoneNumber(c.phone) === cleanPhone
-      );
-      targetCustomer = await saveCustomer({
-        ...(existingByPhone || {}),
-        id: existingByPhone?.id || generateUUID(),
-        name: cleanName,
-        phone: cleanPhone,
-        gender: newCustGender,
-        total_visits: existingByPhone?.total_visits || 0,
-        total_spent: existingByPhone?.total_spent || 0,
-        created_at: existingByPhone?.created_at || new Date().toISOString(),
-      });
-    }
-
-    if (!startDate || !expiryDate) {
-      setFormError("Start date and expiry date are required.");
-      return;
-    }
-
-    setIsAllotting(true);
-    try {
-      const created = await allotMembership({
-        customer_id: targetCustomer.id,
-        start_date: startDate,
-        expiry_date: expiryDate,
-        fee_paid: Math.max(0, Number(feePaid) || 0),
-      });
-
-      setAllottedBanner({
-        membership: created,
-        customerName: targetCustomer.name,
-        customerPhone: normalizePhoneNumber(targetCustomer.phone) || targetCustomer.phone || "",
-      });
-      showToast(`Membership Card ${created.member_card_id} allotted to ${targetCustomer.name}!`);
-
-      // Reset form inputs for next entry
-      setSelectedCustomer(null);
-      setCustPickerQuery("");
-      setNewCustName("");
-      setNewCustPhone("");
-      setExpiryManuallyEdited(false);
-      setStartDate(todayStr);
-      setExpiryDate(computeExpiryDate(todayStr, membershipSettings.duration_days || 365));
-      setFeePaid(String(membershipSettings.membership_fee ?? 100));
-    } catch (err: any) {
-      setFormError(err?.message || "Failed to allot membership. Please try again.");
-    } finally {
-      setIsAllotting(false);
-    }
-  };
 
   // ============================================================================
   // TAB A: MEMBERS LIST & LOOKUP
@@ -314,6 +176,7 @@ export function MembershipManager() {
         id: row.membership.id,
         member_card_id: row.membership.member_card_id,
         customer_id: row.membership.customer_id,
+        phone: row.customerPhone,
         start_date: todayStr,
         expiry_date: nextExpiry,
         fee_paid: fee,
@@ -620,238 +483,47 @@ export function MembershipManager() {
             )}
 
             <Card className="p-4 sm:p-5 bg-zinc-900/80 border-zinc-800 space-y-4">
-              <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+              <div className="flex items-start justify-between gap-3 border-b border-zinc-800 pb-3">
                 <div>
                   <h2 className="text-sm font-extrabold text-white flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 text-amber-400" />
-                    <span>Allot New Membership Card</span>
+                    <ShoppingBag className="h-4 w-4 text-amber-400" />
+                    <span>Issue Membership via POS Billing</span>
                   </h2>
                   <p className="text-[11px] text-zinc-400 mt-0.5">
-                    Next Card ID:{" "}
+                    Next Auto Card ID:{" "}
                     <span className="font-mono font-bold text-emerald-400">
                       {nextCardIdPreview}
                     </span>
                   </p>
                 </div>
-
-                {/* CUSTOMER MODE TOGGLE */}
-                <div className="flex items-center bg-zinc-950 p-0.5 rounded-xl border border-zinc-800">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCustomerMode("existing");
-                      setFormError(null);
-                    }}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-all ${
-                      customerMode === "existing"
-                        ? "bg-purple-600 text-white"
-                        : "text-zinc-400 hover:text-white"
-                    }`}
-                  >
-                    <UserCheck className="h-3 w-3" />
-                    <span>Existing</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCustomerMode("new");
-                      setFormError(null);
-                    }}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-all ${
-                      customerMode === "new"
-                        ? "bg-purple-600 text-white"
-                        : "text-zinc-400 hover:text-white"
-                    }`}
-                  >
-                    <UserPlus className="h-3 w-3" />
-                    <span>New Client</span>
-                  </button>
-                </div>
+                <Badge className="bg-zinc-800 text-zinc-400 border-zinc-700 text-[10px] shrink-0">
+                  Direct Allot Disabled
+                </Badge>
               </div>
 
-              <form onSubmit={handleAllotSubmit} className="space-y-3.5">
-                {customerMode === "existing" ? (
-                  <div className="space-y-2">
-                    <label className="text-xs font-bold text-zinc-300 block">
-                      Search Existing Customer (Name or Phone) *
-                    </label>
-                    <div className="relative">
-                      <Search className="absolute left-3 top-2.5 h-4 w-4 text-zinc-500" />
-                      <input
-                        type="text"
-                        value={custPickerQuery}
-                        onChange={(e) => setCustPickerQuery(e.target.value)}
-                        placeholder="Type phone or name..."
-                        className="w-full pl-9 pr-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-purple-500"
-                      />
-                    </div>
+              <div className="p-3.5 rounded-2xl bg-zinc-950/90 border border-zinc-800 space-y-2.5 text-xs text-zinc-300">
+                <p className="font-semibold text-zinc-200 leading-relaxed">
+                  To register a new Salon Member, bill the{" "}
+                  <span className="text-amber-300 font-bold">Salon Membership</span> retail product (
+                  {formatCurrency(membershipSettings.membership_fee, settings.currency_symbol)}) on the POS screen and create the invoice.
+                </p>
+                <ul className="space-y-1.5 text-[11px] text-zinc-400 list-disc pl-4">
+                  <li>Select or add the customer (with 10-digit mobile number) on POS Billing.</li>
+                  <li>Add the <strong className="text-zinc-200">Salon Membership</strong> item and complete payment to create the invoice.</li>
+                  <li>Card ID (<span className="font-mono text-emerald-400">{nextCardIdPreview}</span>) is generated automatically and printed on the receipt.</li>
+                  <li>Existing members cannot purchase a second membership (use <strong className="text-zinc-200">Renew</strong> in the Members list).</li>
+                </ul>
+              </div>
 
-                    {selectedCustomer ? (
-                      <div className="p-2.5 rounded-xl bg-purple-950/40 border border-purple-500/40 flex items-center justify-between text-xs">
-                        <div>
-                          <div className="font-bold text-white">{selectedCustomer.name}</div>
-                          <div className="text-[11px] font-mono text-purple-300">
-                            {normalizePhoneNumber(selectedCustomer.phone) || selectedCustomer.phone}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedCustomer(null)}
-                          className="text-[11px] px-2 py-1 rounded-lg bg-zinc-900 text-zinc-300 hover:text-white border border-zinc-700 cursor-pointer"
-                        >
-                          Change
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="max-h-44 overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-950 divide-y divide-zinc-800/70">
-                        {existingCustomerMatches.length === 0 ? (
-                          <div className="p-3 text-center text-[11px] text-zinc-500">
-                            No matching customers. Switch to &quot;New Client&quot; above.
-                          </div>
-                        ) : (
-                          existingCustomerMatches.map((c) => (
-                            <button
-                              key={c.id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedCustomer(c);
-                                setFormError(null);
-                              }}
-                              className="w-full px-3 py-2 text-left hover:bg-zinc-900 flex items-center justify-between gap-2 cursor-pointer transition-colors"
-                            >
-                              <span className="text-xs font-bold text-white truncate">
-                                {c.name}
-                              </span>
-                              <span className="text-[11px] font-mono text-purple-300 shrink-0">
-                                {normalizePhoneNumber(c.phone) || c.phone}
-                              </span>
-                            </button>
-                          ))
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-3 p-3 rounded-2xl bg-zinc-950/80 border border-zinc-800">
-                    <div>
-                      <label className="text-[11px] font-bold text-zinc-300 block mb-1">
-                        Customer Full Name *
-                      </label>
-                      <div className="relative">
-                        <User className="absolute left-3 top-2.5 h-3.5 w-3.5 text-zinc-500" />
-                        <input
-                          type="text"
-                          value={newCustName}
-                          onChange={(e) => setNewCustName(e.target.value)}
-                          placeholder="e.g. Rohan Verma"
-                          className="w-full pl-8 pr-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-white focus:outline-none focus:border-purple-500"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="text-[11px] font-bold text-zinc-300 block mb-1">
-                          10-Digit Mobile *
-                        </label>
-                        <div className="relative">
-                          <Phone className="absolute left-3 top-2.5 h-3.5 w-3.5 text-zinc-500" />
-                          <input
-                            type="tel"
-                            inputMode="numeric"
-                            maxLength={10}
-                            value={newCustPhone}
-                            onChange={(e) =>
-                              setNewCustPhone(e.target.value.replace(/\D/g, "").slice(0, 10))
-                            }
-                            placeholder="10 digits"
-                            className="w-full pl-8 pr-2.5 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-mono text-white focus:outline-none focus:border-purple-500"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="text-[11px] font-bold text-zinc-300 block mb-1">
-                          Gender *
-                        </label>
-                        <select
-                          value={newCustGender}
-                          onChange={(e) => setNewCustGender(e.target.value as any)}
-                          className="w-full px-2.5 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-white focus:outline-none"
-                        >
-                          <option value="male">Male</option>
-                          <option value="female">Female</option>
-                          <option value="other">Other</option>
-                        </select>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* FEE, START DATE, EXPIRY DATE */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <div>
-                    <label className="text-[11px] font-bold text-zinc-300 block mb-1">
-                      Fee Paid ({settings.currency_symbol})
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={feePaid}
-                      onChange={(e) => setFeePaid(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono font-bold text-emerald-400 focus:outline-none focus:border-purple-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-bold text-zinc-300 block mb-1">
-                      Start Date
-                    </label>
-                    <input
-                      type="date"
-                      value={startDate}
-                      onChange={(e) => handleStartDateChange(e.target.value)}
-                      className="w-full px-2.5 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white focus:outline-none focus:border-purple-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-bold text-zinc-300 block mb-1">
-                      Expiry Date
-                    </label>
-                    <input
-                      type="date"
-                      value={expiryDate}
-                      onChange={(e) => {
-                        setExpiryManuallyEdited(true);
-                        setExpiryDate(e.target.value);
-                      }}
-                      className="w-full px-2.5 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white focus:outline-none focus:border-purple-500"
-                    />
-                  </div>
-                </div>
-
-                {formError && (
-                  <div className="p-2.5 rounded-xl bg-rose-950/70 border border-rose-500/50 text-rose-200 text-xs font-semibold flex items-center gap-2">
-                    <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
-                    <span>{formError}</span>
-                  </div>
-                )}
-
-                <Button
-                  type="submit"
-                  variant="glow"
-                  disabled={isAllotting}
-                  className="w-full py-2.5 font-extrabold text-xs cursor-pointer gap-2"
-                >
-                  <CreditCard className="h-4 w-4" />
-                  <span>
-                    {isAllotting
-                      ? "Allotting Card..."
-                      : `Allot Physical Card (${nextCardIdPreview})`}
-                  </span>
-                </Button>
-              </form>
+              <Button
+                type="button"
+                variant="glow"
+                onClick={() => setActiveTab("pos")}
+                className="w-full py-2.5 font-extrabold text-xs cursor-pointer gap-2"
+              >
+                <Receipt className="h-4 w-4" />
+                <span>Open POS Billing to Issue Membership</span>
+              </Button>
             </Card>
           </div>
 

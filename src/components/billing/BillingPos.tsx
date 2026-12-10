@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import { useApp } from "@/context/AppContext";
 import { CustomerSelector } from "./CustomerSelector";
 import { CatalogGrid } from "./CatalogGrid";
@@ -8,6 +8,11 @@ import { CartItemList } from "./CartItemList";
 import { PaymentModal } from "./PaymentModal";
 import { calculateInvoiceTotals } from "@/lib/calculations";
 import { formatCurrency } from "@/lib/utils";
+import { unifyCustomerList } from "@/lib/customerUtils";
+import {
+  checkMembershipPurchaseEligibility,
+  isSalonMembershipItem,
+} from "@/lib/membershipUtils";
 import { Button } from "@/components/ui/button";
 import {
   Receipt,
@@ -18,6 +23,7 @@ import {
   Scissors,
   ArrowLeft,
   ChevronRight,
+  AlertTriangle,
 } from "lucide-react";
 
 export function BillingPos() {
@@ -28,10 +34,27 @@ export function BillingPos() {
     draftDiscountValue,
     clearDraft,
     settings,
+    memberships,
+    customers,
+    invoices,
   } = useApp();
 
   const [isPaymentOpen, setIsPaymentOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<"catalog" | "ticket">("catalog");
+
+  const allCustomers = useMemo(() => unifyCustomerList(customers, invoices), [customers, invoices]);
+  const hasMembershipProductInCart = useMemo(
+    () => draftItems.some((item) => isSalonMembershipItem(item)),
+    [draftItems]
+  );
+  const membershipEligibility = useMemo(() => {
+    if (!hasMembershipProductInCart) return { allowed: true as const };
+    return checkMembershipPurchaseEligibility({
+      customer: draftCustomer,
+      memberships,
+      allCustomers,
+    });
+  }, [hasMembershipProductInCart, draftCustomer, memberships, allCustomers]);
 
   // Compute live totals
   const totals = calculateInvoiceTotals({
@@ -43,7 +66,7 @@ export function BillingPos() {
   });
 
   const handleOpenPayment = () => {
-    if (draftItems.length === 0) return;
+    if (draftItems.length === 0 || !membershipEligibility.allowed) return;
     setIsPaymentOpen(true);
   };
 
@@ -245,13 +268,21 @@ export function BillingPos() {
               </div>
             </div>
 
+            {/* MEMBERSHIP DUPLICATE GUARD WARNING */}
+            {!membershipEligibility.allowed && (
+              <div className="p-2.5 rounded-xl bg-amber-950/75 border border-amber-500/60 text-amber-200 text-[11px] font-bold flex items-start gap-2">
+                <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                <span>{membershipEligibility.reason} Remove Salon Membership from ticket to continue.</span>
+              </div>
+            )}
+
             {/* ACTION BUTTONS */}
             <div className="flex items-center gap-2 pt-0.5">
               <Button
                 variant="glow"
                 size="lg"
                 onClick={handleOpenPayment}
-                disabled={draftItems.length === 0}
+                disabled={draftItems.length === 0 || !membershipEligibility.allowed}
                 className="flex-1 text-sm font-bold h-11 sm:h-12"
               >
                 <CreditCard className="h-4 w-4 mr-1.5" />

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import {
+  DuplicateMembershipError,
   createOrRenewMembershipStore,
   deleteMembershipRuleStore,
   deleteMembershipStore,
@@ -64,6 +65,16 @@ export async function POST(request: Request) {
       { status: 400, headers: NO_CACHE_HEADERS }
     );
   } catch (err) {
+    if (err instanceof DuplicateMembershipError) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: err.message,
+          existingMembership: err.existingMembership,
+        },
+        { status: 409, headers: NO_CACHE_HEADERS }
+      );
+    }
     console.error("POST /api/memberships error:", err);
     return NextResponse.json(
       { success: false, error: "Failed to save membership update" },

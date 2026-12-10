@@ -25,6 +25,9 @@ import { WheelInventoryItem, SpinLog, DEFAULT_WHEEL_INVENTORY } from "@/types/re
 import { Storage, initStorage, DEFAULT_SETTINGS, DEFAULT_USERS } from "@/lib/storage";
 import {
   DEFAULT_MEMBERSHIP_SETTINGS,
+  checkMembershipPurchaseEligibility,
+  findDuplicateMembership,
+  isSalonMembershipItem,
   seedDefaultMembershipRules,
   generateNextMemberCardId,
 } from "@/lib/membershipUtils";
@@ -193,6 +196,7 @@ interface AppContextType {
   allotMembership: (payload: {
     id?: string;
     customer_id: string;
+    phone?: string;
     start_date: string;
     expiry_date: string;
     fee_paid: number;
@@ -1160,9 +1164,23 @@ export function AppProvider({
   const addDraftItem = (item: CatalogItem, defaultStaffId?: string) => {
     const primaryStaffId = defaultStaffId || undefined;
 
+    if (isSalonMembershipItem(item)) {
+      const eligibility = checkMembershipPurchaseEligibility({
+        customer: draftCustomer,
+        memberships,
+        allCustomers: customers,
+      });
+      if (!eligibility.allowed) {
+        return;
+      }
+    }
+
     setDraftItems((prev) => {
       const existingIdx = prev.findIndex((i) => i.item_id === item.id);
       if (existingIdx >= 0) {
+        if (isSalonMembershipItem(item)) {
+          return prev;
+        }
         const updated = [...prev];
         const current = updated[existingIdx];
         const newQty = current.quantity + 1;
@@ -1268,7 +1286,11 @@ export function AppProvider({
     setDraftItems((prev) =>
       prev.map((item) => {
         if (item.id === itemId) {
-          const merged = { ...item, ...updates };
+          const safeUpdates =
+            isSalonMembershipItem(item) && updates.quantity !== undefined
+              ? { ...updates, quantity: 1 }
+              : updates;
+          const merged = { ...item, ...safeUpdates };
           merged.total_price = calculateItemTotal(
             merged.unit_price,
             merged.quantity,
@@ -1524,6 +1546,17 @@ export function AppProvider({
           return nextLocal;
         },
         allotMembership: async (payload) => {
+          const duplicate = findDuplicateMembership(
+            { id: payload.id, customer_id: payload.customer_id, phone: payload.phone },
+            memberships,
+            customers
+          );
+          if (duplicate) {
+            throw new Error(
+              `Only one Salon Membership is allowed per customer/number (Existing Card: ${duplicate.member_card_id}). Use Renew to extend it.`
+            );
+          }
+
           const fallbackCardId = payload.member_card_id || generateNextMemberCardId(memberships);
           const localRecord: MembershipRecord = {
             id: payload.id || crypto.randomUUID(),
@@ -1534,6 +1567,7 @@ export function AppProvider({
             fee_paid: payload.fee_paid,
             created_at: new Date().toISOString(),
           };
+          let clientRejectedError: Error | null = null;
           try {
             const res = await fetch("/api/memberships", {
               method: "POST",
@@ -1549,7 +1583,17 @@ export function AppProvider({
               Storage.saveMemberships(updatedList);
               return data.membership;
             }
+            if (res.status >= 400 && res.status < 500) {
+              clientRejectedError = new Error(
+                data?.error || "Only one Salon Membership is allowed per customer/number."
+              );
+            }
           } catch {}
+
+          if (clientRejectedError) {
+            throw clientRejectedError;
+          }
+
           const updatedList = [
             localRecord,
             ...memberships.filter((m) => m.id !== localRecord.id),

@@ -21,7 +21,14 @@ import {
 } from "lucide-react";
 import { calculateInvoiceTotals } from "@/lib/calculations";
 import { formatCurrency, generateInvoiceNumber, generateUUID } from "@/lib/utils";
-import { normalizePhoneNumber, isAnonymousCustomerName } from "@/lib/customerUtils";
+import { normalizePhoneNumber, isAnonymousCustomerName, unifyCustomerList } from "@/lib/customerUtils";
+import {
+  checkMembershipPurchaseEligibility,
+  computeExpiryDate,
+  formatMembershipDate,
+  getTodayDateString,
+  isSalonMembershipItem,
+} from "@/lib/membershipUtils";
 import { QRCodeSVG } from "qrcode.react";
 import confetti from "canvas-confetti";
 
@@ -48,6 +55,9 @@ export function PaymentModal({ open, onOpenChange }: PaymentModalProps) {
     customers,
     invoices,
     saveCustomer,
+    memberships,
+    membershipSettings,
+    allotMembership,
   } = useApp();
 
   const [paymentMode, setPaymentMode] = useState<PaymentMode>("upi");
@@ -119,6 +129,23 @@ export function PaymentModal({ open, onOpenChange }: PaymentModalProps) {
     setIsSubmitting(true);
 
     try {
+      const membershipDraftItem = draftItems.find((item) => isSalonMembershipItem(item));
+      const allCustomers = unifyCustomerList(customers, invoices);
+
+      if (membershipDraftItem) {
+        const preCheck = checkMembershipPurchaseEligibility({
+          customer: draftCustomer,
+          memberships,
+          allCustomers,
+          requireCustomerPhone: true,
+        });
+        if (!preCheck.allowed) {
+          alert(`⚠️ Membership Notice\n\n${preCheck.reason}`);
+          setIsSubmitting(false);
+          return;
+        }
+      }
+
       const invoiceNumber = generateInvoiceNumber(settings.invoice_prefix, invoices);
 
     const chosenGender: "female" | "male" | "other" | "unspecified" =
@@ -136,6 +163,20 @@ export function PaymentModal({ open, onOpenChange }: PaymentModalProps) {
           (draftCustomer?.id && c.id === draftCustomer.id) ||
           (cleanPhone.length >= 7 && normalizePhoneNumber(c.phone) === cleanPhone)
       );
+
+      if (membershipDraftItem) {
+        const matchedCheck = checkMembershipPurchaseEligibility({
+          customer: { id: matchedCust?.id || draftCustomer?.id, phone: cleanPhone },
+          memberships,
+          allCustomers,
+          requireCustomerPhone: true,
+        });
+        if (!matchedCheck.allowed) {
+          alert(`⚠️ Membership Notice\n\n${matchedCheck.reason}`);
+          setIsSubmitting(false);
+          return;
+        }
+      }
 
       const savedCust = await saveCustomer({
         id: matchedCust?.id || draftCustomer?.id || generateUUID(),
@@ -159,6 +200,49 @@ export function PaymentModal({ open, onOpenChange }: PaymentModalProps) {
       }
     }
 
+    let finalNotes = draftNotes;
+    if (membershipDraftItem) {
+      if (!savedCustomerId) {
+        alert(
+          "⚠️ Customer Required\n\nPlease select a registered customer or enter a 10-digit mobile number to generate the Membership Card ID."
+        );
+        setIsSubmitting(false);
+        return;
+      }
+      const todayStr = getTodayDateString();
+      const durationDays = membershipSettings.duration_days || 365;
+      const expiryDate = computeExpiryDate(todayStr, durationDays);
+      const feePaid = Math.max(
+        0,
+        Number(
+          membershipDraftItem.total_price ??
+            membershipDraftItem.unit_price ??
+            membershipSettings.membership_fee ??
+            100
+        ) || 0
+      );
+
+      let allottedCard;
+      try {
+        allottedCard = await allotMembership({
+          customer_id: savedCustomerId,
+          phone: cleanPhone,
+          start_date: todayStr,
+          expiry_date: expiryDate,
+          fee_paid: feePaid,
+        });
+      } catch (memberErr: any) {
+        alert(`⚠️ Cannot Issue Membership\n\n${memberErr?.message || "Customer already has a membership."}`);
+        setIsSubmitting(false);
+        return;
+      }
+
+      const cardNote = `Membership Card ID: ${allottedCard.member_card_id} (Valid till ${formatMembershipDate(
+        allottedCard.expiry_date
+      )})`;
+      finalNotes = finalNotes?.trim() ? `${finalNotes.trim()} • ${cardNote}` : cardNote;
+    }
+
     const newInvoice: Invoice = {
       id: generateUUID(),
       invoice_number: invoiceNumber,
@@ -177,7 +261,7 @@ export function PaymentModal({ open, onOpenChange }: PaymentModalProps) {
       payment_mode: paymentMode,
       payment_breakdown: paymentMode === "split" ? splitBreakdown : undefined,
       status: "paid",
-      notes: draftNotes,
+      notes: finalNotes,
       created_at: new Date().toISOString(),
       items: draftItems.map((item) => ({
         ...item,

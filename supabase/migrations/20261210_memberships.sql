@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS membership_service_rules (
 CREATE TABLE IF NOT EXISTS memberships (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     member_card_id TEXT NOT NULL UNIQUE,
-    customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+    customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE UNIQUE,
     start_date DATE NOT NULL DEFAULT CURRENT_DATE,
     expiry_date DATE NOT NULL DEFAULT (CURRENT_DATE + 365),
     fee_paid NUMERIC(10, 2) NOT NULL DEFAULT 100.00,

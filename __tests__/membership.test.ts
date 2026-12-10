@@ -15,11 +15,14 @@ vi.mock("@/lib/supabaseClient", () => ({
 import {
   SALON_MEMBERSHIP_ITEM_ID,
   calculateMemberRatePreview,
+  checkMembershipPurchaseEligibility,
   computeExpiryDate,
   findCustomerMembership,
+  findDuplicateMembership,
   formatMembershipDate,
   generateNextMemberCardId,
   getMembershipStatus,
+  isSalonMembershipItem,
   seedDefaultMembershipRules,
 } from "@/lib/membershipUtils";
 import { Storage, DEFAULT_CATALOG, initStorage } from "@/lib/storage";
@@ -119,6 +122,90 @@ describe("Membership Module Utilities & Catalog", () => {
     ];
 
     expect(findCustomerMembership(customers[1], memberships, customers)?.member_card_id).toBe("BLZ-0001");
+  });
+
+  it("enforces only one membership per customer and per normalized phone number", () => {
+    const customers: Customer[] = [
+      { id: "c-1", name: "Riya", phone: "9876543210", total_visits: 1, total_spent: 200, created_at: "2026-01-01" },
+      { id: "c-2", name: "Riya Duplicate Phone", phone: "+91 98765 43210", total_visits: 1, total_spent: 100, created_at: "2026-02-01" },
+      { id: "c-3", name: "Kabir", phone: "9999988888", total_visits: 1, total_spent: 300, created_at: "2026-03-01" },
+    ];
+    const memberships: MembershipRecord[] = [
+      {
+        id: "m-1",
+        member_card_id: "BLZ-0001",
+        customer_id: "c-1",
+        start_date: "2026-01-01",
+        expiry_date: "2027-01-01",
+        fee_paid: 100,
+      },
+    ];
+
+    // Same customer_id -> blocked
+    expect(findDuplicateMembership({ customer_id: "c-1" }, memberships, customers)?.member_card_id).toBe("BLZ-0001");
+    // Different customer_id but same normalized phone -> blocked
+    expect(findDuplicateMembership({ customer_id: "c-2", phone: "+91 98765 43210" }, memberships, customers)?.member_card_id).toBe("BLZ-0001");
+    // New phone directly entered without existing customer_id -> blocked
+    expect(findDuplicateMembership({ phone: "09876543210" }, memberships, customers)?.member_card_id).toBe("BLZ-0001");
+    // Renewing the same membership record (id matches m-1) -> allowed
+    expect(findDuplicateMembership({ id: "m-1", customer_id: "c-1", phone: "9876543210" }, memberships, customers)).toBeNull();
+    // Different customer and different phone -> allowed
+    expect(findDuplicateMembership({ customer_id: "c-3", phone: "9999988888" }, memberships, customers)).toBeNull();
+  });
+
+  it("blocks Salon Membership POS purchase for existing members with expiry date warning", () => {
+    expect(isSalonMembershipItem({ id: SALON_MEMBERSHIP_ITEM_ID, name: "Any" })).toBe(true);
+    expect(isSalonMembershipItem({ item_name: "Salon Membership" })).toBe(true);
+    expect(isSalonMembershipItem({ id: "other", name: "Hair Cut" })).toBe(false);
+
+    const customers: Customer[] = [
+      { id: "c-1", name: "Riya", phone: "9876543210", total_visits: 1, total_spent: 200, created_at: "2026-01-01" },
+      { id: "c-3", name: "Kabir", phone: "9999988888", total_visits: 1, total_spent: 300, created_at: "2026-03-01" },
+    ];
+    const memberships: MembershipRecord[] = [
+      {
+        id: "m-1",
+        member_card_id: "BLZ-0001",
+        customer_id: "c-1",
+        start_date: "2026-01-01",
+        expiry_date: "2027-01-01",
+        fee_paid: 100,
+      },
+    ];
+
+    const blockedById = checkMembershipPurchaseEligibility({
+      customer: customers[0],
+      memberships,
+      allCustomers: customers,
+    });
+    expect(blockedById.allowed).toBe(false);
+    expect(blockedById.reason).toContain("Already have membership till 01 Jan 2027");
+    expect(blockedById.reason).toContain("BLZ-0001");
+
+    const blockedByPhone = checkMembershipPurchaseEligibility({
+      customer: { name: "Walkin Riya", phone: "+91 98765 43210" },
+      memberships,
+      allCustomers: customers,
+      requireCustomerPhone: true,
+    });
+    expect(blockedByPhone.allowed).toBe(false);
+    expect(blockedByPhone.reason).toContain("Already have membership till 01 Jan 2027");
+
+    const missingPhoneAtCheckout = checkMembershipPurchaseEligibility({
+      customer: { name: "Walk-in Guest", phone: "" },
+      memberships,
+      allCustomers: customers,
+      requireCustomerPhone: true,
+    });
+    expect(missingPhoneAtCheckout.allowed).toBe(false);
+
+    const eligible = checkMembershipPurchaseEligibility({
+      customer: customers[1],
+      memberships,
+      allCustomers: customers,
+      requireCustomerPhone: true,
+    });
+    expect(eligible.allowed).toBe(true);
   });
 
   it("seeds default member rate chart rules for Cutting, Shave, Facial, Clean up, De-tan", () => {
@@ -251,5 +338,98 @@ describe("/api/memberships API routes", () => {
     const delRuleRes = await (await POST(delRuleReq)).json();
     expect(delRuleRes.success).toBe(true);
     expect(delRuleRes.rules.some((r: any) => r.service_id === "custom-service-1")).toBe(false);
+  });
+
+  it("rejects duplicate membership per customer and per phone number with 409 while allowing renewal", async () => {
+    const firstRes = await POST(
+      new Request("http://localhost/api/memberships", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "allot_membership",
+          membership: {
+            customer_id: "cust-unique-1",
+            phone: "8802809679",
+            start_date: "2026-12-10",
+            expiry_date: "2027-12-10",
+            fee_paid: 100,
+          },
+        }),
+      })
+    );
+    expect(firstRes.status).toBe(200);
+    const firstData = await firstRes.json();
+    expect(firstData.success).toBe(true);
+    expect(firstData.membership.member_card_id).toBe("BLZ-0001");
+
+    // Attempt 2: same customer_id -> 409 Conflict
+    const dupCustomerRes = await POST(
+      new Request("http://localhost/api/memberships", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "allot_membership",
+          membership: {
+            customer_id: "cust-unique-1",
+            phone: "8802809679",
+            start_date: "2026-12-10",
+            expiry_date: "2027-12-10",
+            fee_paid: 100,
+          },
+        }),
+      })
+    );
+    expect(dupCustomerRes.status).toBe(409);
+    const dupCustomerData = await dupCustomerRes.json();
+    expect(dupCustomerData.success).toBe(false);
+    expect(dupCustomerData.existingMembership?.member_card_id).toBe("BLZ-0001");
+
+    // Attempt 3: different customer_id but same normalized phone (+91 format) -> 409 Conflict
+    const dupPhoneRes = await POST(
+      new Request("http://localhost/api/memberships", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "allot_membership",
+          membership: {
+            customer_id: "cust-other-id",
+            phone: "+91 88028 09679",
+            start_date: "2026-12-10",
+            expiry_date: "2027-12-10",
+            fee_paid: 100,
+          },
+        }),
+      })
+    );
+    expect(dupPhoneRes.status).toBe(409);
+    const dupPhoneData = await dupPhoneRes.json();
+    expect(dupPhoneData.success).toBe(false);
+    expect(dupPhoneData.existingMembership?.member_card_id).toBe("BLZ-0001");
+
+    // Renewing existing membership (passing existing id) -> 200 OK & still only 1 membership
+    const renewRes = await POST(
+      new Request("http://localhost/api/memberships", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "allot_membership",
+          membership: {
+            id: firstData.membership.id,
+            member_card_id: firstData.membership.member_card_id,
+            customer_id: "cust-unique-1",
+            phone: "8802809679",
+            start_date: "2026-12-10",
+            expiry_date: "2028-12-10",
+            fee_paid: 100,
+          },
+        }),
+      })
+    );
+    expect(renewRes.status).toBe(200);
+    const renewData = await renewRes.json();
+    expect(renewData.success).toBe(true);
+    expect(renewData.membership.member_card_id).toBe("BLZ-0001");
+    expect(renewData.membership.expiry_date).toBe("2028-12-10");
+    expect(renewData.memberships).toHaveLength(1);
   });
 });

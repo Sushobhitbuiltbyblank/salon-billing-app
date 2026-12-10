@@ -16,15 +16,64 @@ import {
   Droplets,
   Check,
   Layers,
+  AlertTriangle,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
+import { unifyCustomerList } from "@/lib/customerUtils";
+import {
+  checkMembershipPurchaseEligibility,
+  formatMembershipDate,
+  isSalonMembershipItem,
+} from "@/lib/membershipUtils";
 
 export function CatalogGrid() {
-  const { catalog, categories, addDraftItem, draftItems, settings, invoices } = useApp();
+  const {
+    catalog,
+    categories,
+    addDraftItem,
+    draftItems,
+    draftCustomer,
+    memberships,
+    customers,
+    settings,
+    invoices,
+  } = useApp();
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedType, setSelectedType] = useState<"all" | "service" | "package" | "product">("all");
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>("all");
+  const [membershipWarning, setMembershipWarning] = useState<string | null>(null);
+
+  const allCustomers = useMemo(() => unifyCustomerList(customers, invoices), [customers, invoices]);
+  const draftCustomerMembershipStatus = useMemo(
+    () =>
+      checkMembershipPurchaseEligibility({
+        customer: draftCustomer,
+        memberships,
+        allCustomers,
+      }),
+    [draftCustomer, memberships, allCustomers]
+  );
+
+  const handleCatalogItemClick = (item: CatalogItem) => {
+    if (isSalonMembershipItem(item)) {
+      if (!draftCustomerMembershipStatus.allowed) {
+        const msg =
+          draftCustomerMembershipStatus.reason ||
+          "Customer already has a Salon Membership.";
+        setMembershipWarning(msg);
+        setTimeout(() => setMembershipWarning(null), 5000);
+        return;
+      }
+      if (getItemCountInCart(item.id) >= 1) {
+        setMembershipWarning("Only 1 Salon Membership item can be added per invoice.");
+        setTimeout(() => setMembershipWarning(null), 3500);
+        return;
+      }
+    }
+    setMembershipWarning(null);
+    addDraftItem(item);
+  };
 
   // Pre-calculate sales count (total quantity sold) and revenue for each catalog item from non-void invoices
   const itemSalesStats = useMemo(() => {
@@ -301,6 +350,23 @@ export function CatalogGrid() {
           })}
       </div>
 
+      {/* MEMBERSHIP PURCHASE WARNING BANNER */}
+      {membershipWarning && (
+        <div className="mt-2.5 p-2.5 rounded-xl bg-amber-950/80 border border-amber-500/60 text-amber-200 text-xs font-bold flex items-center justify-between gap-2 animate-in fade-in">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+            <span>{membershipWarning}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMembershipWarning(null)}
+            className="text-amber-300 hover:text-white px-1.5 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* CATALOG ITEM CARDS GRID */}
       <div className="flex-1 overflow-y-auto pt-3 pr-1">
         {filteredItems.length === 0 ? (
@@ -314,14 +380,22 @@ export function CatalogGrid() {
               const qtyInCart = getItemCountInCart(item.id);
               const isService = item.type === "service";
               const isPackage = item.type === "package";
+              const isMembershipProduct = isSalonMembershipItem(item);
+              const isMembershipBlocked =
+                isMembershipProduct && !draftCustomerMembershipStatus.allowed;
+              const existingCard = isMembershipBlocked
+                ? draftCustomerMembershipStatus.existingMembership
+                : null;
               const packageServicesList = isPackage ? getPackageServicesList(item) : [];
 
               return (
                 <div
                   key={item.id}
-                  onClick={() => addDraftItem(item)}
+                  onClick={() => handleCatalogItemClick(item)}
                   className={`group relative flex flex-col justify-between p-3 rounded-xl border transition-all duration-200 cursor-pointer select-none ${
-                    qtyInCart > 0
+                    isMembershipBlocked
+                      ? "bg-amber-950/20 border-amber-500/40 hover:border-amber-400/70"
+                      : qtyInCart > 0
                       ? isPackage
                         ? "bg-pink-950/25 border-pink-500/60 shadow-md shadow-pink-900/20"
                         : "bg-purple-950/25 border-purple-500/50 shadow-md shadow-purple-900/20"
@@ -362,6 +436,15 @@ export function CatalogGrid() {
                         <h4 className="text-xs font-bold text-zinc-100 group-hover:text-purple-300 transition-colors line-clamp-2 leading-tight">
                           {item.name}
                         </h4>
+
+                        {isMembershipBlocked && existingCard && (
+                          <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/40 text-[10px] font-bold text-amber-300">
+                            <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+                            <span>
+                              Already member till {formatMembershipDate(existingCard.expiry_date)}
+                            </span>
+                          </div>
+                        )}
 
                         {/* INCLUDED SERVICES IN PACKAGE */}
                         {isPackage && (
