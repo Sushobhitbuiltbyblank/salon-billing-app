@@ -232,3 +232,58 @@ export function getLorealSpinInviteWhatsAppUrl(params: LorealSpinInviteParams = 
   return `https://wa.me/?text=${encoded}`;
 }
 
+export interface MembershipWhatsAppParams {
+  customerName?: string;
+  customerPhone?: string;
+  memberCardId: string;
+  startDateFormatted: string;
+  expiryDateFormatted: string;
+  feePaid?: number;
+  salonName?: string;
+  salonPhone?: string;
+}
+
+/**
+ * Formats WhatsApp confirmation message containing Member Card ID and validity dates
+ */
+export function formatMembershipWhatsAppMessage({
+  customerName,
+  memberCardId,
+  startDateFormatted,
+  expiryDateFormatted,
+  feePaid = 100,
+  salonName = "Belezia Salon Laxmi Nagar",
+  salonPhone = SALON_BOOKING_WHATSAPP,
+}: MembershipWhatsAppParams): string {
+  const nameDisplay = customerName?.trim() ? `*${customerName.trim()}*` : "Valued Guest";
+
+  return (
+    `🌟 *${salonName.toUpperCase()} — VIP MEMBERSHIP* 🌟\n\n` +
+    `Dear ${nameDisplay},\n` +
+    `Welcome to the *${salonName}* Membership Club! Your physical membership card has been activated.\n\n` +
+    `🪪 *Member Card ID:* *${memberCardId}*\n` +
+    `📅 *Start Date:* ${startDateFormatted}\n` +
+    `✅ *Valid Till:* *${expiryDateFormatted}*\n` +
+    `💳 *Membership Fee Paid:* ₹${feePaid}\n\n` +
+    `✨ *Member Benefits Include:*\n` +
+    `• Special Member Rates on Hair Cutting & Shave\n` +
+    `• Exclusive Member Discount on Facials, Clean Ups & De-Tan\n\n` +
+    `📲 Please keep this Member ID (*${memberCardId}*) handy or mention your registered mobile number at reception during billing.\n` +
+    `📞 *Salon Contact:* ${salonPhone}\n\n` +
+    `Thank you for choosing *${salonName}*! 💇‍♀️✨`
+  );
+}
+
+/**
+ * Generates direct wa.me click-to-chat URL to share membership card details with customer
+ */
+export function getMembershipWhatsAppUrl(params: MembershipWhatsAppParams): string {
+  const message = formatMembershipWhatsAppMessage(params);
+  const encoded = encodeURIComponent(message);
+  const clean = cleanPhoneNumber(params.customerPhone);
+  if (clean && clean.length === 10) {
+    return `https://wa.me/91${clean}?text=${encoded}`;
+  }
+  return `https://wa.me/?text=${encoded}`;
+}
+

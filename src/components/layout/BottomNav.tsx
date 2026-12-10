@@ -11,6 +11,7 @@ import {
   Package,
   Shield,
   Sparkles,
+  CreditCard,
 } from "lucide-react";
 
 export function BottomNav() {
@@ -26,6 +27,7 @@ export function BottomNav() {
     { id: "history", label: "Invoices", icon: History },
     { id: "staff", label: "Staff", icon: Users },
     { id: "customers", label: "Clients", icon: UserCheck },
+    { id: "memberships", label: "Members", icon: CreditCard },
     { id: "lucky_wheel", label: "Lucky Wheel", icon: Sparkles },
     { id: "admin", label: "Admin", icon: Package },
   ];

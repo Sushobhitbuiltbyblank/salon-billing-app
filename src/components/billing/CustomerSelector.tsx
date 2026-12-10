@@ -17,6 +17,7 @@ import {
   AlertTriangle,
   Search,
   UserPlus,
+  CreditCard,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency, generateUUID } from "@/lib/utils";
@@ -26,9 +27,14 @@ import {
   normalizeCustomerName,
   isAnonymousCustomerName,
 } from "@/lib/customerUtils";
+import {
+  findCustomerMembership,
+  formatMembershipDate,
+  getMembershipStatus,
+} from "@/lib/membershipUtils";
 
 export function CustomerSelector() {
-  const { customers, invoices, draftCustomer, setDraftCustomer, settings, saveCustomer } = useApp();
+  const { customers, invoices, draftCustomer, setDraftCustomer, settings, saveCustomer, memberships } = useApp();
 
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [isAddingDetails, setIsAddingDetails] = useState(false);
@@ -56,7 +62,7 @@ export function CustomerSelector() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // SEARCH RESULTS MATCHING NAME OR PHONE NUMBER
+  // SEARCH RESULTS MATCHING NAME, PHONE NUMBER, OR MEMBER CARD ID
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
@@ -80,11 +86,18 @@ export function CustomerSelector() {
           (c.phone && c.phone.includes(q)) ||
           (digitsOnly && (cleanP.includes(digitsOnly) || rawPhone.includes(digitsOnly)));
 
-        return Boolean(nameMatch || phoneMatch);
+        // Match Member Card ID (e.g. BLZ-0001)
+        const custMembership = findCustomerMembership(c, memberships, allAvailableCustomers);
+        const cardMatch = Boolean(
+          custMembership?.member_card_id &&
+            custMembership.member_card_id.toLowerCase().includes(q)
+        );
+
+        return Boolean(nameMatch || phoneMatch || cardMatch);
       })
       .sort((a, b) => (b.total_visits || 0) - (a.total_visits || 0))
       .slice(0, 8); // Top 8 matches
-  }, [searchQuery, allAvailableCustomers]);
+  }, [searchQuery, allAvailableCustomers, memberships]);
 
   // SELECT CUSTOMER FROM SEARCH
   const handleSelectCustomer = (c: Customer) => {
@@ -279,6 +292,18 @@ export function CustomerSelector() {
     );
   }, [draftCustomer?.name]);
 
+  // Live Membership Status for current POS customer / entered phone number
+  const showMembershipBadge = useMemo(() => {
+    const cleanPhone = normalizePhoneNumber(draftCustomer?.phone);
+    return Boolean(matchedCustomer || cleanPhone.length >= 7 || hasNamedCustomer);
+  }, [matchedCustomer, draftCustomer?.phone, hasNamedCustomer]);
+
+  const currentMembershipStatus = useMemo(() => {
+    if (!showMembershipBadge) return null;
+    const record = findCustomerMembership(draftCustomer, memberships, allAvailableCustomers);
+    return getMembershipStatus(record);
+  }, [showMembershipBadge, draftCustomer, memberships, allAvailableCustomers]);
+
   const [isSavedSuccess, setIsSavedSuccess] = useState(false);
 
   const handleSaveCurrentCustomer = async () => {
@@ -324,7 +349,7 @@ export function CustomerSelector() {
               <User className="h-4 w-4" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-zinc-200">
                   {draftCustomer?.name?.trim() ? draftCustomer.name : "Client Information"}
                 </span>
@@ -332,6 +357,33 @@ export function CustomerSelector() {
                   <Badge variant="purple" className="text-[10px] py-0 px-2">
                     <Sparkles className="h-2.5 w-2.5 text-amber-400 mr-0.5" /> VIP
                   </Badge>
+                )}
+                {currentMembershipStatus && (
+                  currentMembershipStatus.status === "active" && currentMembershipStatus.membership ? (
+                    <Badge
+                      variant="outline"
+                      className="text-[10px] py-0.5 px-2 bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-mono font-bold"
+                    >
+                      <CreditCard className="h-2.5 w-2.5 mr-1 shrink-0" />
+                      MEMBER • ID: {currentMembershipStatus.membership.member_card_id} (Valid till{" "}
+                      {formatMembershipDate(currentMembershipStatus.membership.expiry_date)})
+                    </Badge>
+                  ) : currentMembershipStatus.status === "expired" && currentMembershipStatus.membership ? (
+                    <Badge
+                      variant="outline"
+                      className="text-[10px] py-0.5 px-2 bg-amber-500/20 text-amber-300 border-amber-500/40 font-mono font-bold"
+                    >
+                      <CreditCard className="h-2.5 w-2.5 mr-1 shrink-0" />
+                      EXPIRED MEMBER • ID: {currentMembershipStatus.membership.member_card_id}
+                    </Badge>
+                  ) : (
+                    <Badge
+                      variant="outline"
+                      className="text-[10px] py-0.5 px-2 bg-zinc-800/90 text-zinc-300 border-zinc-700 font-mono font-semibold"
+                    >
+                      NORMAL
+                    </Badge>
+                  )
                 )}
               </div>
               <span className="text-[10px] text-zinc-400 block">
@@ -378,7 +430,7 @@ export function CustomerSelector() {
             <input
               ref={searchInputRef}
               type="text"
-              placeholder="🔍 Search client by name or number (e.g. Priya, 9810123456)..."
+              placeholder="🔍 Search client by name, phone, or Card ID (e.g. Priya, 9810123456, BLZ-0001)..."
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
@@ -425,6 +477,8 @@ export function CustomerSelector() {
                   const isHighlighted = idx === highlightedIndex;
                   const cleanP = normalizePhoneNumber(c.phone) || c.phone;
                   const isVip = (c.total_visits || 0) > 5;
+                  const custMem = findCustomerMembership(c, memberships, allAvailableCustomers);
+                  const custMemStatus = getMembershipStatus(custMem);
 
                   return (
                     <button
@@ -443,13 +497,29 @@ export function CustomerSelector() {
                           {c.gender === "female" ? "👩" : c.gender === "male" ? "👨" : "👤"}
                         </div>
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-xs sm:text-sm font-bold text-white tracking-tight truncate">
                               {c.name}
                             </span>
                             {isVip && (
                               <Badge variant="purple" className="text-[9px] py-0 px-1.5">
                                 VIP
+                              </Badge>
+                            )}
+                            {custMemStatus.status === "active" && custMemStatus.membership && (
+                              <Badge
+                                variant="outline"
+                                className="text-[9px] py-0 px-1.5 bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-mono"
+                              >
+                                {custMemStatus.membership.member_card_id}
+                              </Badge>
+                            )}
+                            {custMemStatus.status === "expired" && custMemStatus.membership && (
+                              <Badge
+                                variant="outline"
+                                className="text-[9px] py-0 px-1.5 bg-amber-500/20 text-amber-300 border-amber-500/40 font-mono"
+                              >
+                                {custMemStatus.membership.member_card_id} (Expired)
                               </Badge>
                             )}
                           </div>

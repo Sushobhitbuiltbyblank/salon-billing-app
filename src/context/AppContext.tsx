@@ -17,9 +17,17 @@ import {
   StaffStatus,
   AttendanceRecord,
   AttendanceStatus,
+  MembershipSettings,
+  MembershipServiceRule,
+  MembershipRecord,
 } from "@/types";
 import { WheelInventoryItem, SpinLog, DEFAULT_WHEEL_INVENTORY } from "@/types/rewards";
 import { Storage, initStorage, DEFAULT_SETTINGS, DEFAULT_USERS } from "@/lib/storage";
+import {
+  DEFAULT_MEMBERSHIP_SETTINGS,
+  seedDefaultMembershipRules,
+  generateNextMemberCardId,
+} from "@/lib/membershipUtils";
 import { SupabaseSync } from "@/lib/supabaseSync";
 import { isSupabaseConfigured } from "@/lib/supabaseClient";
 import { calculateItemTotal } from "@/lib/calculations";
@@ -174,11 +182,35 @@ interface AppContextType {
   fetchDailySalesSummary: (startDate: string, endDate: string) => Promise<ServerDailySalesRow[] | null>;
   loadInvoicesForDateRange: (startDate: string, endDate: string) => Promise<Invoice[]>;
   syncIncremental: () => Promise<void>;
+
+  // MEMBERSHIPS
+  membershipSettings: MembershipSettings;
+  membershipRules: MembershipServiceRule[];
+  memberships: MembershipRecord[];
+  updateMembershipSettings: (next: MembershipSettings) => Promise<MembershipSettings>;
+  saveMembershipRule: (rule: Partial<MembershipServiceRule> & { service_id: string }) => Promise<MembershipServiceRule[]>;
+  deleteMembershipRule: (serviceIdOrRuleId: string) => Promise<MembershipServiceRule[]>;
+  allotMembership: (payload: {
+    id?: string;
+    customer_id: string;
+    start_date: string;
+    expiry_date: string;
+    fee_paid: number;
+    member_card_id?: string;
+  }) => Promise<MembershipRecord>;
+  deleteMembership: (membershipId: string) => Promise<void>;
+  refreshMemberships: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
-export function AppProvider({ children }: { children: React.ReactNode }) {
+export function AppProvider({
+  children,
+  initialTab = "pos",
+}: {
+  children: React.ReactNode;
+  initialTab?: AppTab;
+}) {
   const [users, setUsers] = useState<AppUser[]>(DEFAULT_USERS);
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(true);
@@ -193,8 +225,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
   const [wheelInventory, setWheelInventory] = useState<WheelInventoryItem[]>(DEFAULT_WHEEL_INVENTORY);
-  
-  const [activeTab, setActiveTab] = useState<AppTab>("pos");
+  const [membershipSettings, setMembershipSettings] = useState<MembershipSettings>(DEFAULT_MEMBERSHIP_SETTINGS);
+  const [membershipRules, setMembershipRules] = useState<MembershipServiceRule[]>([]);
+  const [memberships, setMemberships] = useState<MembershipRecord[]>([]);
+
+  const [activeTab, setActiveTab] = useState<AppTab>(initialTab);
 
   // DRAFT POS STATE
   const [draftCustomer, setDraftCustomer] = useState<Partial<Customer> | null>(null);
@@ -289,6 +324,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setExpenses(Storage.getExpenses());
       setAttendance(Storage.getAttendance());
       setWheelInventory(Storage.getWheelInventory());
+      setMembershipSettings(Storage.getMembershipSettings());
+      const localRules = Storage.getMembershipRules();
+      if (localRules.length > 0) {
+        setMembershipRules(localRules);
+      } else {
+        const seeded = seedDefaultMembershipRules(Storage.getCatalog(), Storage.getMembershipSettings().default_discount_percent);
+        setMembershipRules(seeded);
+        Storage.saveMembershipRules(seeded);
+      }
+      setMemberships(Storage.getMemberships());
       setPendingSyncCount(Storage.getPendingInvoiceSyncQueue().length);
       setIsOnline(navigator.onLine);
     } else {
@@ -388,6 +433,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       }
     }
+
+    // 3. Hydrate Membership Settings, Rate Chart Rules & Active Members from API
+    try {
+      const res = await fetch(`/api/memberships?_t=${Date.now()}`, {
+        cache: "no-store",
+        headers: { "Cache-Control": "no-cache" },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.success) {
+          if (data.settings) {
+            setMembershipSettings(data.settings);
+            Storage.saveMembershipSettings(data.settings);
+          }
+          if (Array.isArray(data.rules)) {
+            setMembershipRules(data.rules);
+            Storage.saveMembershipRules(data.rules);
+          }
+          if (Array.isArray(data.memberships)) {
+            setMemberships(data.memberships);
+            Storage.saveMemberships(data.memberships);
+          }
+        }
+      }
+    } catch {}
   }, []);
 
   // INCREMENTAL DELTA SYNC: Lightweight sync querying only delta records since last sync
@@ -1356,6 +1426,155 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         fetchDailySalesSummary: SupabaseSync.fetchDailySalesSummary.bind(SupabaseSync),
         loadInvoicesForDateRange,
         syncIncremental,
+        membershipSettings,
+        membershipRules,
+        memberships,
+        refreshMemberships: async () => {
+          try {
+            const res = await fetch(`/api/memberships?_t=${Date.now()}`, {
+              cache: "no-store",
+              headers: { "Cache-Control": "no-cache" },
+            });
+            if (res.ok) {
+              const data = await res.json();
+              if (data?.success) {
+                if (data.settings) {
+                  setMembershipSettings(data.settings);
+                  Storage.saveMembershipSettings(data.settings);
+                }
+                if (Array.isArray(data.rules)) {
+                  setMembershipRules(data.rules);
+                  Storage.saveMembershipRules(data.rules);
+                }
+                if (Array.isArray(data.memberships)) {
+                  setMemberships(data.memberships);
+                  Storage.saveMemberships(data.memberships);
+                }
+              }
+            }
+          } catch {}
+        },
+        updateMembershipSettings: async (next: MembershipSettings) => {
+          setMembershipSettings(next);
+          Storage.saveMembershipSettings(next);
+          try {
+            const res = await fetch("/api/memberships", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "save_settings", settings: next }),
+            });
+            const data = await res.json().catch(() => null);
+            if (res.ok && data?.settings) {
+              setMembershipSettings(data.settings);
+              Storage.saveMembershipSettings(data.settings);
+              return data.settings;
+            }
+          } catch {}
+          return next;
+        },
+        saveMembershipRule: async (rule: Partial<MembershipServiceRule> & { service_id: string }) => {
+          const optimistic: MembershipServiceRule = {
+            id: rule.id || `rule-${rule.service_id}`,
+            service_id: rule.service_id,
+            rule_type: rule.rule_type || "percentage_off",
+            rule_value: Math.max(0, Number(rule.rule_value) || 0),
+            is_active: rule.is_active !== undefined ? Boolean(rule.is_active) : true,
+            updated_at: new Date().toISOString(),
+          };
+          const nextLocal = [...membershipRules];
+          const idx = nextLocal.findIndex((r) => r.service_id === optimistic.service_id);
+          if (idx >= 0) nextLocal[idx] = { ...nextLocal[idx], ...optimistic };
+          else nextLocal.push(optimistic);
+          setMembershipRules(nextLocal);
+          Storage.saveMembershipRules(nextLocal);
+          try {
+            const res = await fetch("/api/memberships", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "upsert_rule", rule: optimistic }),
+            });
+            const data = await res.json().catch(() => null);
+            if (res.ok && Array.isArray(data?.rules)) {
+              setMembershipRules(data.rules);
+              Storage.saveMembershipRules(data.rules);
+              return data.rules;
+            }
+          } catch {}
+          return nextLocal;
+        },
+        deleteMembershipRule: async (serviceIdOrRuleId: string) => {
+          const nextLocal = membershipRules.filter(
+            (r) => r.service_id !== serviceIdOrRuleId && r.id !== serviceIdOrRuleId
+          );
+          setMembershipRules(nextLocal);
+          Storage.saveMembershipRules(nextLocal);
+          try {
+            const res = await fetch("/api/memberships", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "delete_rule", service_id: serviceIdOrRuleId, id: serviceIdOrRuleId }),
+            });
+            const data = await res.json().catch(() => null);
+            if (res.ok && Array.isArray(data?.rules)) {
+              setMembershipRules(data.rules);
+              Storage.saveMembershipRules(data.rules);
+              return data.rules;
+            }
+          } catch {}
+          return nextLocal;
+        },
+        allotMembership: async (payload) => {
+          const fallbackCardId = payload.member_card_id || generateNextMemberCardId(memberships);
+          const localRecord: MembershipRecord = {
+            id: payload.id || crypto.randomUUID(),
+            member_card_id: fallbackCardId,
+            customer_id: payload.customer_id,
+            start_date: payload.start_date,
+            expiry_date: payload.expiry_date,
+            fee_paid: payload.fee_paid,
+            created_at: new Date().toISOString(),
+          };
+          try {
+            const res = await fetch("/api/memberships", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "allot_membership", membership: payload }),
+            });
+            const data = await res.json().catch(() => null);
+            if (res.ok && data?.membership) {
+              const updatedList = Array.isArray(data.memberships)
+                ? data.memberships
+                : [data.membership, ...memberships.filter((m) => m.id !== data.membership.id)];
+              setMemberships(updatedList);
+              Storage.saveMemberships(updatedList);
+              return data.membership;
+            }
+          } catch {}
+          const updatedList = [
+            localRecord,
+            ...memberships.filter((m) => m.id !== localRecord.id),
+          ];
+          setMemberships(updatedList);
+          Storage.saveMemberships(updatedList);
+          return localRecord;
+        },
+        deleteMembership: async (membershipId: string) => {
+          const nextLocal = memberships.filter((m) => m.id !== membershipId);
+          setMemberships(nextLocal);
+          Storage.saveMemberships(nextLocal);
+          try {
+            const res = await fetch("/api/memberships", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "delete_membership", id: membershipId }),
+            });
+            const data = await res.json().catch(() => null);
+            if (res.ok && Array.isArray(data?.memberships)) {
+              setMemberships(data.memberships);
+              Storage.saveMemberships(data.memberships);
+            }
+          } catch {}
+        },
       }}
     >
       {children}

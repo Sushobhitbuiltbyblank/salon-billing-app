@@ -19,7 +19,7 @@ export type PaymentMode = 'cash' | 'card' | 'upi' | 'split';
 export type InvoiceStatus = 'paid' | 'pending' | 'void';
 export type DiscountType = 'flat' | 'percentage';
 export type UserRole = 'admin' | 'receptionist';
-export type AppTab = 'pos' | 'customers' | 'staff' | 'expenses' | 'history' | 'admin' | 'settings' | 'lucky_wheel';
+export type AppTab = 'pos' | 'customers' | 'staff' | 'expenses' | 'history' | 'admin' | 'settings' | 'lucky_wheel' | 'memberships';
 
 export interface AppUser {
   id: string;
@@ -244,4 +244,40 @@ export interface StaffPerformanceSummary {
   total_sales_generated: number;
   total_commission_earned: number;
   invoices_count: number;
+}
+
+export type MembershipRuleType = 'fixed_price' | 'percentage_off';
+
+export interface MembershipSettings {
+  id: string;
+  membership_fee: number;
+  duration_days: number;
+  default_discount_percent: number;
+  updated_at?: string;
+}
+
+export interface MembershipServiceRule {
+  id: string;
+  service_id: string;
+  rule_type: MembershipRuleType;
+  rule_value: number;
+  is_active: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface MembershipRecord {
+  id: string;
+  member_card_id: string;
+  customer_id: string;
+  start_date: string; // YYYY-MM-DD
+  expiry_date: string; // YYYY-MM-DD
+  fee_paid: number;
+  created_at?: string;
+}
+
+export interface MembershipStatusResult {
+  status: 'active' | 'expired' | 'none';
+  membership: MembershipRecord | null;
+  isActive: boolean;
 }

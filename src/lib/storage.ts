@@ -10,8 +10,12 @@ import {
   StaffStatus,
   AttendanceRecord,
   AttendanceStatus,
+  MembershipSettings,
+  MembershipServiceRule,
+  MembershipRecord,
 } from "@/types";
 import { WheelInventoryItem, DEFAULT_WHEEL_INVENTORY } from "@/types/rewards";
+import { DEFAULT_MEMBERSHIP_SETTINGS, SALON_MEMBERSHIP_ITEM_ID } from "./membershipUtils";
 import { generateUUID } from "./utils";
 import {
   deduplicateCustomerArray,
@@ -40,6 +44,10 @@ const KEYS = {
   DELETED_CUSTOMERS: `${STORAGE_PREFIX}deleted_customers`,
   STAFF_STATUS_DATE: `${STORAGE_PREFIX}staff_status_date`,
   WHEEL_INVENTORY: `${STORAGE_PREFIX}wheel_inventory_v2`,
+  MEMBERSHIP_SETTINGS: `${STORAGE_PREFIX}membership_settings_v1`,
+  MEMBERSHIP_RULES: `${STORAGE_PREFIX}membership_rules_v1`,
+  MEMBERSHIPS: `${STORAGE_PREFIX}memberships_v1`,
+  MEMBERSHIP_CATALOG_SEEDED: `${STORAGE_PREFIX}membership_catalog_seeded_v1`,
   LAST_SYNC: `${STORAGE_PREFIX}last_sync_timestamp`,
   INITIALIZED: `${STORAGE_PREFIX}full_catalog_v5`,
 };
@@ -316,6 +324,9 @@ export const DEFAULT_CATALOG: CatalogItem[] = [
   { id: "33333333-3333-3333-3333-333333330134", category_id: "22222222-2222-2222-2222-222222222208", name: "Ozone Acne Check - Cream", type: "product", cost_price: 350, price: 350 * 4, sku: "PRD-OZN-09", is_active: true },
   { id: "33333333-3333-3333-3333-333333330135", category_id: "22222222-2222-2222-2222-222222222208", name: "Kanpeki - Balancing Cleanser", type: "product", cost_price: 960, price: 960 * 4, sku: "PRD-KNP-01", is_active: true },
   { id: "33333333-3333-3333-3333-333333330136", category_id: "22222222-2222-2222-2222-222222222208", name: "Kanpeki - Facial Wash", type: "product", cost_price: 960, price: 960 * 4, sku: "PRD-KNP-02", is_active: true },
+
+  // 9. Billable Salon Membership Card
+  { id: SALON_MEMBERSHIP_ITEM_ID, category_id: "22222222-2222-2222-2222-222222222207", name: "Salon Membership", type: "product", cost_price: 0, price: 100, sku: "MBR-001", is_active: true },
 ];
 
 export const DEFAULT_CUSTOMERS: Customer[] = [];
@@ -497,6 +508,23 @@ export function initStorage() {
         if (custChanged || dedupedCustomers.length !== allCustomers.length) {
           Storage.saveCustomers(dedupedCustomers);
         }
+      }
+
+      // One-time seed for Billable "Salon Membership" catalog item on existing installations
+      if (!localStorage.getItem(KEYS.MEMBERSHIP_CATALOG_SEEDED)) {
+        const currentCatalog = Storage.getCatalog();
+        const hasMembershipItem = currentCatalog.some(
+          (item) =>
+            item.id === SALON_MEMBERSHIP_ITEM_ID ||
+            item.name.toLowerCase().trim() === "salon membership"
+        );
+        if (!hasMembershipItem) {
+          const membershipItem = DEFAULT_CATALOG.find((i) => i.id === SALON_MEMBERSHIP_ITEM_ID);
+          if (membershipItem) {
+            Storage.saveCatalog([...currentCatalog, membershipItem]);
+          }
+        }
+        localStorage.setItem(KEYS.MEMBERSHIP_CATALOG_SEEDED, "true");
       }
     }
   } catch (err) {
@@ -1740,6 +1768,73 @@ export const Storage = {
   deleteWheelInventoryItem(itemId: string): void {
     const list = this.getWheelInventory().filter((i) => i.id !== itemId);
     this.saveWheelInventory(list);
+  },
+
+  // MEMBERSHIP STORAGE
+  getMembershipSettings(): MembershipSettings {
+    if (typeof window === "undefined") return DEFAULT_MEMBERSHIP_SETTINGS;
+    try {
+      const raw = localStorage.getItem(KEYS.MEMBERSHIP_SETTINGS);
+      if (!raw) return DEFAULT_MEMBERSHIP_SETTINGS;
+      const parsed = JSON.parse(raw);
+      return {
+        ...DEFAULT_MEMBERSHIP_SETTINGS,
+        ...parsed,
+        membership_fee: Number(parsed?.membership_fee ?? DEFAULT_MEMBERSHIP_SETTINGS.membership_fee),
+        duration_days: Number(parsed?.duration_days ?? DEFAULT_MEMBERSHIP_SETTINGS.duration_days),
+        default_discount_percent: Number(
+          parsed?.default_discount_percent ?? DEFAULT_MEMBERSHIP_SETTINGS.default_discount_percent
+        ),
+      };
+    } catch {
+      return DEFAULT_MEMBERSHIP_SETTINGS;
+    }
+  },
+  saveMembershipSettings(settings: MembershipSettings): void {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem(KEYS.MEMBERSHIP_SETTINGS, JSON.stringify(settings));
+    } catch (e) {
+      console.error(e);
+    }
+  },
+  getMembershipRules(): MembershipServiceRule[] {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = localStorage.getItem(KEYS.MEMBERSHIP_RULES);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+  saveMembershipRules(rules: MembershipServiceRule[]): void {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem(KEYS.MEMBERSHIP_RULES, JSON.stringify(rules));
+    } catch (e) {
+      console.error(e);
+    }
+  },
+  getMemberships(): MembershipRecord[] {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = localStorage.getItem(KEYS.MEMBERSHIPS);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+  saveMemberships(memberships: MembershipRecord[]): void {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem(KEYS.MEMBERSHIPS, JSON.stringify(memberships));
+    } catch (e) {
+      console.error(e);
+    }
   },
 
   // WIPE / FRESH START

@@ -1,5 +1,6 @@
 import { supabase, isSupabaseConfigured } from "./supabaseClient";
 import { DEFAULT_USERS, DEFAULT_CATEGORIES, DEFAULT_CATALOG, Storage } from "./storage";
+import { SALON_MEMBERSHIP_ITEM_ID } from "./membershipUtils";
 import { normalizePhoneNumber, isAnonymousCustomerName } from "./customerUtils";
 import {
   AppUser,
@@ -310,6 +311,17 @@ export const SupabaseSync = {
               cost_price: Number(c.cost_price) || 0,
             };
           });
+
+          const membershipDefault = DEFAULT_CATALOG.find((item) => item.id === SALON_MEMBERSHIP_ITEM_ID);
+          if (
+            membershipDefault &&
+            !remoteCatalog.some(
+              (c: any) => c.id === SALON_MEMBERSHIP_ITEM_ID || (c.name || "").toLowerCase().trim() === "salon membership"
+            )
+          ) {
+            remoteCatalog.push(membershipDefault);
+            SupabaseSync.saveCatalogItem(membershipDefault);
+          }
 
           return remoteCatalog;
         })(),

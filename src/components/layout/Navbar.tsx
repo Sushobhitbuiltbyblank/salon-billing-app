@@ -10,6 +10,7 @@ import {
   History,
   Settings,
   Sparkles,
+  CreditCard,
   Clock,
   Database,
   Shield,
@@ -102,6 +103,12 @@ export function Navbar() {
       label: "Clients CRM",
       description: "Customer Directory & History",
       icon: UserCheck,
+    },
+    {
+      id: "memberships",
+      label: "Memberships",
+      description: "Physical Cards & Member Rates",
+      icon: CreditCard,
     },
     {
       id: "lucky_wheel",

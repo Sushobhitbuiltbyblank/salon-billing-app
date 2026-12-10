@@ -20,5 +20,7 @@ export {
   getSpinOfferDispatchWhatsAppUrl,
   formatLorealSpinInviteWhatsAppMessage,
   getLorealSpinInviteWhatsAppUrl,
+  formatMembershipWhatsAppMessage,
+  getMembershipWhatsAppUrl,
 } from "./whatsapp.ts";
 

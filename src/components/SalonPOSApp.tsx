@@ -14,6 +14,8 @@ import { EditInvoiceModal } from "@/components/invoice/EditInvoiceModal";
 import { WhatsAppShareModal } from "@/components/invoice/WhatsAppShareModal";
 import { LoginModal } from "@/components/auth/LoginModal";
 import { AdminRewardsManagement } from "@/components/admin/AdminRewardsManagement";
+import { MembershipManager } from "@/components/membership/MembershipManager";
+import { AppTab } from "@/types";
 import { Scissors } from "lucide-react";
 
 function MainContent() {
@@ -29,6 +31,7 @@ function MainContent() {
     >
       {activeTab === "pos" && <BillingPos />}
       {activeTab === "customers" && <CustomerDirectory />}
+      {activeTab === "memberships" && <MembershipManager />}
       {activeTab === "staff" && <StaffPerformance />}
       {activeTab === "lucky_wheel" && (
         <div className="py-2">
@@ -41,7 +44,7 @@ function MainContent() {
   );
 }
 
-export default function SalonPOSApp() {
+export default function SalonPOSApp({ initialTab = "pos" }: { initialTab?: AppTab } = {}) {
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -74,7 +77,7 @@ export default function SalonPOSApp() {
   }
 
   return (
-    <AppProvider>
+    <AppProvider initialTab={initialTab}>
       <div className="flex min-h-screen flex-col bg-[#09090b]">
         <div className="no-print print:hidden">
           <Navbar />
