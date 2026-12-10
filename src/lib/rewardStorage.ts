@@ -619,24 +619,6 @@ export async function fetchServerWheelStatus(): Promise<{ isSpinActive: boolean;
 }
 
 /**
- * Update whether the Spin The Wheel game is actively enabled from Admin
- */
-export async function updateServerWheelStatus(isSpinActive: boolean): Promise<boolean> {
-  try {
-    const res = await fetch(getApiUrl("/api/wheel-inventory"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ is_spin_active: isSpinActive }),
-    });
-    if (res.ok) {
-      const json = await res.json();
-      return Boolean(json.success);
-    }
-  } catch {}
-  return false;
-}
-
-/**
  * Fetch current brand & campaign configuration from /api/wheel-inventory
  */
 export async function fetchServerBrandConfig(): Promise<SpinBrandConfig> {
