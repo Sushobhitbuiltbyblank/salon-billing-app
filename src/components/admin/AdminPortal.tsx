@@ -21,6 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { CustomerModal } from "@/components/customer/CustomerModal";
 import { AdminAnalyticsDashboard } from "@/components/admin/AdminAnalyticsDashboard";
+import { SalesOverview } from "@/components/dashboard/SalesOverview";
 import { AdminInvoiceManagement } from "@/components/admin/AdminInvoiceManagement";
 import { AdminRewardsManagement } from "@/components/admin/AdminRewardsManagement";
 import { AdminWhatsAppTest } from "@/components/admin/AdminWhatsAppTest";
@@ -58,6 +59,7 @@ import {
   EyeOff,
   ShoppingCart,
   BarChart3,
+  LayoutDashboard,
   Receipt,
   Calendar,
   CalendarDays,
@@ -107,7 +109,7 @@ export function AdminPortal() {
   } = useApp();
 
   const [activeAdminTab, setActiveAdminTab] = useState<
-    "analytics" | "invoices" | "customers" | "staff" | "catalog" | "categories" | "rewards" | "users" | "settings" | "whatsapp_test"
+    "analytics" | "dashboard" | "invoices" | "customers" | "staff" | "catalog" | "categories" | "rewards" | "users" | "settings" | "whatsapp_test"
   >("analytics");
 
 
@@ -815,6 +817,7 @@ export function AdminPortal() {
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar bg-zinc-900/80 p-1.5 rounded-2xl border border-zinc-800/80">
         {[
           { id: "analytics", label: "Executive Analytics", icon: BarChart3 },
+          { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
           {
             id: "invoices",
             label: currentUser?.role === "admin" ? "Invoices Audit & Delete" : "Invoices Audit",
@@ -867,6 +870,13 @@ export function AdminPortal() {
           ========================================================================= */}
       {activeAdminTab === "analytics" && (
         <AdminAnalyticsDashboard />
+      )}
+
+      {/* =========================================================================
+          TAB: DAILY SHIFT & SALES DASHBOARD
+          ========================================================================= */}
+      {activeAdminTab === "dashboard" && (
+        <SalesOverview onOpenAnalytics={() => setActiveAdminTab("analytics")} />
       )}
 
       {/* =========================================================================

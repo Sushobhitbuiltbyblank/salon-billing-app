@@ -5,7 +5,6 @@ import { useApp } from "@/context/AppContext";
 import { AppTab } from "@/types";
 import {
   Receipt,
-  LayoutDashboard,
   Users,
   UserCheck,
   History,
@@ -26,7 +25,6 @@ export function BottomNav() {
     { id: "pos", label: "POS", icon: Receipt, badge: draftItems.length > 0 ? draftItems.length : null },
     { id: "history", label: "Invoices", icon: History },
     { id: "staff", label: "Staff", icon: Users },
-    { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
     { id: "customers", label: "Clients", icon: UserCheck },
     { id: "lucky_wheel", label: "Lucky Wheel", icon: Sparkles },
     { id: "admin", label: "Admin", icon: Package },

@@ -5,7 +5,6 @@ import { AppProvider, useApp } from "@/context/AppContext";
 import { Navbar } from "@/components/layout/Navbar";
 import { BottomNav } from "@/components/layout/BottomNav";
 import { BillingPos } from "@/components/billing/BillingPos";
-import { SalesOverview } from "@/components/dashboard/SalesOverview";
 import { StaffPerformance } from "@/components/dashboard/StaffPerformance";
 import { RecentInvoices } from "@/components/dashboard/RecentInvoices";
 import { CustomerDirectory } from "@/components/customer/CustomerDirectory";
@@ -30,7 +29,6 @@ function MainContent() {
     >
       {activeTab === "pos" && <BillingPos />}
       {activeTab === "customers" && <CustomerDirectory />}
-      {activeTab === "dashboard" && <SalesOverview />}
       {activeTab === "staff" && <StaffPerformance />}
       {activeTab === "lucky_wheel" && (
         <div className="py-2">

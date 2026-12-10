@@ -27,7 +27,7 @@ import { SalesBreakdownScope } from "@/lib/salesAnalytics";
 import { Card } from "@/components/ui/card";
 import { SalesBreakdownView } from "./SalesBreakdownView";
 
-export function SalesOverview() {
+export function SalesOverview({ onOpenAnalytics }: { onOpenAnalytics?: () => void } = {}) {
   const { invoices, expenses, settings, staff, catalog, setActiveTab, loadInvoicesForDateRange } = useApp();
   const [timeframe, setTimeframe] = useState<"today" | "week" | "month" | "all">("today");
   const [breakdownScope, setBreakdownScope] = useState<SalesBreakdownScope>("all");
@@ -204,7 +204,7 @@ export function SalesOverview() {
 
           <button
             type="button"
-            onClick={() => setActiveTab("admin")}
+            onClick={() => (onOpenAnalytics ? onOpenAnalytics() : setActiveTab("admin"))}
             className="flex items-center gap-1 text-xs font-semibold text-purple-300 hover:text-white bg-purple-950/60 hover:bg-purple-900/80 border border-purple-800/80 px-3 py-2 rounded-xl transition-colors cursor-pointer"
             title="Open Master All-Time Business Analytics in Admin Portal"
           >

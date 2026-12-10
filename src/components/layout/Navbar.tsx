@@ -6,7 +6,6 @@ import { AppTab } from "@/types";
 import {
   Scissors,
   Receipt,
-  LayoutDashboard,
   Users,
   History,
   Settings,
@@ -97,12 +96,6 @@ export function Navbar() {
       label: "Staff & Incentives",
       description: "Stylist Performance, Splits & Roster",
       icon: Users,
-    },
-    {
-      id: "dashboard",
-      label: "Dashboard",
-      description: "Sales Overview & Analytics",
-      icon: LayoutDashboard,
     },
     {
       id: "customers",
