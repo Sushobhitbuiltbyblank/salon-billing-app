@@ -1,11 +1,19 @@
 import { NextResponse } from "next/server";
-import { WheelInventoryItem, DEFAULT_WHEEL_INVENTORY, DEFAULT_KANPEKI_INVENTORY, DEFAULT_KANPEKI_CONFIG } from "@/types/rewards";
+import {
+  WheelInventoryItem,
+  DEFAULT_WHEEL_INVENTORY,
+  DEFAULT_KANPEKI_INVENTORY,
+  DEFAULT_KANPEKI_CONFIG,
+  BrandPreset,
+} from "@/types/rewards";
 import {
   loadCloudWheelInventory,
   saveCloudWheelInventory,
   sanitizeWheelInventory,
   loadCloudSpinSettings,
   saveCloudSpinSettings,
+  saveCloudCustomBrand,
+  deleteCloudCustomBrand,
   decrementCloudWheelInventory,
 } from "@/lib/spinCloudStore";
 
@@ -53,6 +61,7 @@ export async function GET() {
         count: items.length,
         is_spin_active: isSpinActive,
         brand_config: brandConfig,
+        custom_brands: spinSettings.custom_brands || [],
       },
       { headers: NO_CACHE_HEADERS }
     );
@@ -65,6 +74,7 @@ export async function GET() {
         count: DEFAULT_KANPEKI_INVENTORY.length,
         is_spin_active: false,
         brand_config: { ...DEFAULT_KANPEKI_CONFIG, isSpinActive: false },
+        custom_brands: [],
       },
       { status: 500, headers: NO_CACHE_HEADERS }
     );
@@ -75,6 +85,24 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
+
+    // 00. Create / update / delete custom brand preset
+    if (body.action === "save_custom_brand" && body.brand && typeof body.brand === "object") {
+      const brand: BrandPreset = body.brand;
+      const customBrands = await saveCloudCustomBrand(brand);
+      return NextResponse.json(
+        { success: true, brand, custom_brands: customBrands },
+        { headers: NO_CACHE_HEADERS }
+      );
+    }
+
+    if (body.action === "delete_custom_brand" && body.brandId) {
+      const customBrands = await deleteCloudCustomBrand(String(body.brandId));
+      return NextResponse.json(
+        { success: true, custom_brands: customBrands },
+        { headers: NO_CACHE_HEADERS }
+      );
+    }
 
     // 0. Update brand configuration & rules
     if (body.brand_config && typeof body.brand_config === "object") {
@@ -92,6 +120,7 @@ export async function POST(request: Request) {
       await saveCloudSpinSettings({
         brand_config: normalizedBrand,
         is_spin_active: nextActive,
+        custom_brands: Array.isArray(body.custom_brands) ? body.custom_brands : undefined,
       });
 
       // If items were also sent with brand config, save them as well

@@ -467,7 +467,7 @@ export function AdminRewardsManagement({
           <Sparkles className="h-4 w-4 text-pink-400" />
           <span>Brand Setup &amp; Rules</span>
           <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-pink-950/80 text-pink-300 font-bold border border-pink-700/50">
-            Kanpeki
+            {brandConfig?.brandName || "Kanpeki"}
           </span>
         </button>
 

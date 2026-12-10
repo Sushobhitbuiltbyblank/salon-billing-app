@@ -7,6 +7,7 @@ import {
   DEFAULT_WHEEL_INVENTORY,
   DEFAULT_KANPEKI_INVENTORY,
   SpinBrandConfig,
+  BrandPreset,
   DEFAULT_KANPEKI_CONFIG,
 } from "@/types/rewards";
 import { cleanPhoneNumber } from "@/lib/whatsapp";
@@ -58,6 +59,35 @@ export function sanitizeWheelInventory(items: WheelInventoryItem[]): WheelInvent
     }
   }
   return deduped.length > 0 ? deduped : DEFAULT_WHEEL_INVENTORY;
+}
+
+/**
+ * Sanitize and deduplicate custom brand presets
+ */
+export function sanitizeCustomBrands(brands: any[]): BrandPreset[] {
+  if (!Array.isArray(brands)) return [];
+  const seen = new Set<string>();
+  const result: BrandPreset[] = [];
+  for (const b of brands) {
+    if (!b || typeof b !== "object" || !b.id || !b.config?.brandName?.trim()) continue;
+    const id = String(b.id).trim();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const brandName = String(b.config.brandName).trim();
+    result.push({
+      id,
+      name: String(b.name || brandName).trim(),
+      isCustom: true,
+      config: {
+        ...DEFAULT_KANPEKI_CONFIG,
+        ...b.config,
+        brandName,
+        isSpinActive: typeof b.config.isSpinActive === "boolean" ? b.config.isSpinActive : false,
+      },
+      inventory: sanitizeWheelInventory(Array.isArray(b.inventory) && b.inventory.length > 0 ? b.inventory : DEFAULT_KANPEKI_INVENTORY),
+    });
+  }
+  return result;
 }
 
 /**
@@ -151,6 +181,7 @@ async function getSupabaseSystemData(): Promise<{
   wheel_inventory: WheelInventoryItem[];
   is_spin_active: boolean;
   brand_config?: SpinBrandConfig;
+  custom_brands: BrandPreset[];
   ok?: boolean;
 }> {
   if (!isSupabaseConfigured() || !supabase) {
@@ -159,6 +190,7 @@ async function getSupabaseSystemData(): Promise<{
       wheel_inventory: [],
       is_spin_active: false,
       brand_config: { ...DEFAULT_KANPEKI_CONFIG, isSpinActive: false },
+      custom_brands: [],
       ok: false,
     };
   }
@@ -176,12 +208,14 @@ async function getSupabaseSystemData(): Promise<{
     let sysInv: WheelInventoryItem[] = [];
     let isSpinActive = false;
     let brandConfig: SpinBrandConfig = { ...DEFAULT_KANPEKI_CONFIG, isSpinActive: false };
+    let customBrands: BrandPreset[] = [];
 
     if (!error && data?.notes) {
       try {
         const parsed = JSON.parse(data.notes);
         sysClaims = sanitizeClaims(parsed.claims || []);
         sysInv = sanitizeWheelInventory(parsed.wheel_inventory || []);
+        customBrands = sanitizeCustomBrands(parsed.custom_brands || []);
         isSpinActive =
           typeof parsed.is_spin_active === "boolean"
             ? parsed.is_spin_active
@@ -244,6 +278,7 @@ async function getSupabaseSystemData(): Promise<{
       wheel_inventory: sysInv.length > 0 ? sysInv : DEFAULT_KANPEKI_INVENTORY,
       is_spin_active: isSpinActive,
       brand_config: brandConfig,
+      custom_brands: customBrands,
       ok: !error,
     };
   } catch (err) {
@@ -255,18 +290,20 @@ async function getSupabaseSystemData(): Promise<{
     wheel_inventory: [],
     is_spin_active: false,
     brand_config: { ...DEFAULT_KANPEKI_CONFIG, isSpinActive: false },
+    custom_brands: [],
     ok: false,
   };
 }
 
 /**
- * Save the Supabase System Record notes JSON containing { claims, wheel_inventory, is_spin_active, brand_config }
+ * Save the Supabase System Record notes JSON containing { claims, wheel_inventory, is_spin_active, brand_config, custom_brands }
  */
 async function saveSupabaseSystemData(payload: {
   claims?: SpinClaimRecord[];
   wheel_inventory?: WheelInventoryItem[];
   is_spin_active?: boolean;
   brand_config?: SpinBrandConfig;
+  custom_brands?: BrandPreset[];
 }): Promise<boolean> {
   if (!isSupabaseConfigured() || !supabase) return false;
 
@@ -283,12 +320,15 @@ async function saveSupabaseSystemData(payload: {
       ...(payload.brand_config !== undefined ? payload.brand_config : (current.brand_config || DEFAULT_KANPEKI_CONFIG)),
       isSpinActive: isSpinActiveToSave,
     };
+    const customBrandsToSave =
+      payload.custom_brands !== undefined ? sanitizeCustomBrands(payload.custom_brands) : current.custom_brands;
 
     const notesStr = JSON.stringify({
       claims: claimsToSave,
       wheel_inventory: inventoryToSave,
       is_spin_active: isSpinActiveToSave,
       brand_config: brandConfigToSave,
+      custom_brands: customBrandsToSave,
       updated_at: new Date().toISOString(),
     });
 
@@ -783,6 +823,7 @@ export async function saveCloudWheelInventory(items: WheelInventoryItem[]): Prom
 export async function loadCloudSpinSettings(): Promise<{
   is_spin_active: boolean;
   brand_config: SpinBrandConfig;
+  custom_brands: BrandPreset[];
 }> {
   // 1. Supabase is the central source of truth across all devices and serverless instances
   if (isSupabaseConfigured() && supabase) {
@@ -796,14 +837,17 @@ export async function loadCloudSpinSettings(): Promise<{
       if (brandConfig.eventDate && (brandConfig.eventDate.includes("November 28") || brandConfig.eventDate.includes("October 31"))) {
         brandConfig.eventDate = "Saturday, December 5, 2026";
       }
+      const customBrands = sanitizeCustomBrands(sys.custom_brands || []);
       safeWriteJson(LOCAL_SETTINGS_FILE, TMP_SETTINGS_FILE, {
         is_spin_active: isSpinActive,
         brand_config: brandConfig,
+        custom_brands: customBrands,
         updated_at: new Date().toISOString(),
       }).catch(() => {});
       return {
         is_spin_active: isSpinActive,
         brand_config: brandConfig,
+        custom_brands: customBrands,
       };
     }
   }
@@ -822,12 +866,14 @@ export async function loadCloudSpinSettings(): Promise<{
     return {
       is_spin_active: isSpinActive,
       brand_config: brandConfig,
+      custom_brands: sanitizeCustomBrands(disk.custom_brands || []),
     };
   }
 
   return {
     is_spin_active: false,
     brand_config: { ...DEFAULT_KANPEKI_CONFIG, isSpinActive: false },
+    custom_brands: [],
   };
 }
 
@@ -838,6 +884,7 @@ export async function loadCloudSpinSettings(): Promise<{
 export async function saveCloudSpinSettings(settings: {
   is_spin_active?: boolean;
   brand_config?: SpinBrandConfig;
+  custom_brands?: BrandPreset[];
 }): Promise<boolean> {
   const current = await loadCloudSpinSettings();
   const nextIsActive =
@@ -853,10 +900,13 @@ export async function saveCloudSpinSettings(settings: {
   if (nextBrand.eventDate && nextBrand.eventDate.includes("November 28")) {
     nextBrand.eventDate = "Saturday, December 5, 2026";
   }
+  const nextCustomBrands =
+    settings.custom_brands !== undefined ? sanitizeCustomBrands(settings.custom_brands) : current.custom_brands;
 
   const combined = {
     is_spin_active: nextIsActive,
     brand_config: nextBrand,
+    custom_brands: nextCustomBrands,
     updated_at: new Date().toISOString(),
   };
 
@@ -864,7 +914,39 @@ export async function saveCloudSpinSettings(settings: {
   return await saveSupabaseSystemData({
     is_spin_active: nextIsActive,
     brand_config: nextBrand,
+    custom_brands: nextCustomBrands,
   });
+}
+
+/**
+ * Upsert a custom brand preset in cloud storage and local cache
+ */
+export async function saveCloudCustomBrand(brand: BrandPreset): Promise<BrandPreset[]> {
+  const current = await loadCloudSpinSettings();
+  const sanitizedList = sanitizeCustomBrands([brand]);
+  if (sanitizedList.length === 0) return current.custom_brands;
+  const target = sanitizedList[0];
+
+  const idx = current.custom_brands.findIndex((b) => b.id === target.id);
+  const nextBrands = [...current.custom_brands];
+  if (idx >= 0) {
+    nextBrands[idx] = target;
+  } else {
+    nextBrands.push(target);
+  }
+
+  await saveCloudSpinSettings({ custom_brands: nextBrands });
+  return nextBrands;
+}
+
+/**
+ * Delete a custom brand preset by ID from cloud storage and local cache
+ */
+export async function deleteCloudCustomBrand(brandId: string): Promise<BrandPreset[]> {
+  const current = await loadCloudSpinSettings();
+  const nextBrands = current.custom_brands.filter((b) => b.id !== brandId);
+  await saveCloudSpinSettings({ custom_brands: nextBrands });
+  return nextBrands;
 }
 
 /**

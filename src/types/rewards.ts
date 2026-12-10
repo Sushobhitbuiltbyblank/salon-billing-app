@@ -87,12 +87,23 @@ export const DEFAULT_KANPEKI_INVENTORY: WheelInventoryItem[] = [
   },
 ];
 
-export const BRAND_PRESETS: {
+export interface BrandPreset {
   id: string;
   name: string;
   config: SpinBrandConfig;
   inventory: WheelInventoryItem[];
-}[] = [
+  isCustom?: boolean;
+}
+
+export function buildOfferPrefixFromBrand(brandName: string): string {
+  const clean = (brandName || "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "")
+    .slice(0, 12);
+  return clean ? `BZ-${clean}-` : "BZ-SPIN-";
+}
+
+export const BRAND_PRESETS: BrandPreset[] = [
   {
     id: "kanpeki",
     name: "Kanpeki (Active)",

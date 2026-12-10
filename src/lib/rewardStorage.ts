@@ -6,6 +6,7 @@ import {
   DEFAULT_WHEEL_INVENTORY,
   DEFAULT_KANPEKI_INVENTORY,
   SpinBrandConfig,
+  BrandPreset,
   DEFAULT_KANPEKI_CONFIG,
 } from "@/types/rewards";
 
@@ -641,6 +642,91 @@ export async function fetchServerBrandConfig(): Promise<SpinBrandConfig> {
     }
   } catch {}
   return DEFAULT_KANPEKI_CONFIG;
+}
+
+/**
+ * Fetch full brand setup (active brand config, inventory, custom brands, status) in one uncached call
+ */
+export async function fetchServerBrandSetup(): Promise<{
+  brandConfig: SpinBrandConfig;
+  items: WheelInventoryItem[];
+  customBrands: BrandPreset[];
+  isSpinActive: boolean;
+}> {
+  try {
+    const res = await fetch(getApiUrl(`/api/wheel-inventory?_t=${Date.now()}`), {
+      cache: "no-store",
+      headers: { "Cache-Control": "no-cache" },
+    });
+    if (res.ok) {
+      const json = await res.json();
+      const isSpinActive = Boolean(json.is_spin_active);
+      const brandConfig: SpinBrandConfig = {
+        ...DEFAULT_KANPEKI_CONFIG,
+        ...(json.brand_config || {}),
+        isSpinActive,
+      };
+      if (brandConfig.eventDate && brandConfig.eventDate.includes("November 28")) {
+        brandConfig.eventDate = "Saturday, December 5, 2026";
+      }
+      const items =
+        Array.isArray(json.items) && json.items.length > 0 ? json.items : DEFAULT_KANPEKI_INVENTORY;
+      const customBrands = Array.isArray(json.custom_brands) ? json.custom_brands : [];
+      return { brandConfig, items, customBrands, isSpinActive };
+    }
+  } catch {}
+  return {
+    brandConfig: DEFAULT_KANPEKI_CONFIG,
+    items: DEFAULT_KANPEKI_INVENTORY,
+    customBrands: [],
+    isSpinActive: false,
+  };
+}
+
+/**
+ * Save or update a custom brand preset on the server
+ */
+export async function saveServerCustomBrand(
+  brand: BrandPreset
+): Promise<{ success: boolean; customBrands?: BrandPreset[] }> {
+  try {
+    const res = await fetch(getApiUrl("/api/wheel-inventory"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "save_custom_brand", brand }),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      return {
+        success: Boolean(json.success),
+        customBrands: Array.isArray(json.custom_brands) ? json.custom_brands : undefined,
+      };
+    }
+  } catch {}
+  return { success: false };
+}
+
+/**
+ * Delete a custom brand preset by ID on the server
+ */
+export async function deleteServerCustomBrand(
+  brandId: string
+): Promise<{ success: boolean; customBrands?: BrandPreset[] }> {
+  try {
+    const res = await fetch(getApiUrl("/api/wheel-inventory"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "delete_custom_brand", brandId }),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      return {
+        success: Boolean(json.success),
+        customBrands: Array.isArray(json.custom_brands) ? json.custom_brands : undefined,
+      };
+    }
+  } catch {}
+  return { success: false };
 }
 
 /**

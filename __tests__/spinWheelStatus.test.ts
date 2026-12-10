@@ -45,7 +45,7 @@ vi.mock("@/lib/supabaseClient", () => {
 
 import { loadCloudSpinSettings, saveCloudSpinSettings } from "@/lib/spinCloudStore";
 import { GET as getWheelInventory, POST as postWheelInventory } from "@/app/api/wheel-inventory/route";
-import { DEFAULT_KANPEKI_CONFIG } from "@/types/rewards";
+import { DEFAULT_KANPEKI_CONFIG, DEFAULT_KANPEKI_INVENTORY, buildOfferPrefixFromBrand, BrandPreset } from "@/types/rewards";
 
 const TMP_SETTINGS_FILE = path.join(os.tmpdir(), "belezia_spin_data", "spin_settings.json");
 const TMP_INVENTORY_FILE = path.join(os.tmpdir(), "belezia_spin_data", "wheel_inventory.json");
@@ -169,5 +169,55 @@ describe("Spin Wheel Active/Concluded Status Consistency", () => {
     loaded = await loadCloudSpinSettings();
     expect(loaded.is_spin_active).toBe(false);
     expect(loaded.brand_config.isSpinActive).toBe(false);
+  });
+
+  it("creates, reads, updates, and deletes custom brand presets via API", async () => {
+    expect(buildOfferPrefixFromBrand("Olaplex Pro")).toBe("BZ-OLAPLEXPRO-");
+    expect(buildOfferPrefixFromBrand("Schwarzkopf")).toBe("BZ-SCHWARZKOPF-");
+
+    const customBrand: BrandPreset = {
+      id: "custom-olaplex-1",
+      name: "Olaplex",
+      isCustom: true,
+      config: {
+        ...DEFAULT_KANPEKI_CONFIG,
+        brandName: "Olaplex",
+        eventName: "Olaplex Bond Repair Day",
+        tagline: "Exclusive Bond Repair Consults & Prizes",
+        offerPrefix: "BZ-OLAPLEX-",
+        isSpinActive: false,
+      },
+      inventory: DEFAULT_KANPEKI_INVENTORY.map((it, idx) => ({
+        ...it,
+        id: `custom-olaplex-prize-${idx}`,
+        quantity: 30,
+      })),
+    };
+
+    const createReq = new Request("http://localhost/api/wheel-inventory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "save_custom_brand", brand: customBrand }),
+    });
+    const createRes = await postWheelInventory(createReq);
+    const createJson = await createRes.json();
+    expect(createJson.success).toBe(true);
+    expect(createJson.custom_brands).toHaveLength(1);
+    expect(createJson.custom_brands[0].config.brandName).toBe("Olaplex");
+
+    const getRes = await getWheelInventory();
+    const getJson = await getRes.json();
+    expect(getJson.custom_brands).toHaveLength(1);
+    expect(getJson.custom_brands[0].id).toBe("custom-olaplex-1");
+
+    const delReq = new Request("http://localhost/api/wheel-inventory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "delete_custom_brand", brandId: "custom-olaplex-1" }),
+    });
+    const delRes = await postWheelInventory(delReq);
+    const delJson = await delRes.json();
+    expect(delJson.success).toBe(true);
+    expect(delJson.custom_brands).toHaveLength(0);
   });
 });

@@ -9,32 +9,30 @@ import {
   RefreshCw,
   Plus,
   Trash2,
-  AlertTriangle,
-  Tag,
   Palette,
-  ExternalLink,
   ShieldCheck,
   Zap,
-  ArrowRight,
   Sliders,
-  Calendar,
-  MapPin,
   Check,
+  X,
 } from "lucide-react";
 import {
   SpinBrandConfig,
+  BrandPreset,
   WheelInventoryItem,
   WheelItemCategory,
   DEFAULT_KANPEKI_CONFIG,
   DEFAULT_KANPEKI_INVENTORY,
   BRAND_PRESETS,
+  buildOfferPrefixFromBrand,
   removeProductQuantity,
   getPrizeWeight,
 } from "@/types/rewards";
 import {
-  fetchServerBrandConfig,
+  fetchServerBrandSetup,
   updateServerBrandConfig,
-  fetchServerWheelInventory,
+  saveServerCustomBrand,
+  deleteServerCustomBrand,
 } from "@/lib/rewardStorage";
 
 const COLOR_OPTIONS = [
@@ -51,10 +49,33 @@ const COLOR_OPTIONS = [
 export function BrandCampaignManager() {
   const [brandConfig, setBrandConfig] = useState<SpinBrandConfig>(DEFAULT_KANPEKI_CONFIG);
   const [inventory, setInventory] = useState<WheelInventoryItem[]>(DEFAULT_KANPEKI_INVENTORY);
+  const [customBrands, setCustomBrands] = useState<BrandPreset[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [selectedPreset, setSelectedPreset] = useState<string>("kanpeki");
+
+  // Create New Brand Modal State
+  const [isCreateBrandModalOpen, setIsCreateBrandModalOpen] = useState(false);
+  const [isCreatingBrand, setIsCreatingBrand] = useState(false);
+  const [createBrandError, setCreateBrandError] = useState<string | null>(null);
+  const [newBrandForm, setNewBrandForm] = useState({
+    brandName: "",
+    eventName: "",
+    tagline: "",
+    offerPrefix: "",
+    eventDate: "Upcoming Salon Event",
+    eventVenue: "Belezia Salon, Laxmi Nagar",
+    disclaimerTerms: DEFAULT_KANPEKI_CONFIG.disclaimerTerms,
+    isSpinActive: false,
+    prizeSource: "default" as "default" | "current",
+    activateNow: true,
+  });
+  const [brandFieldTouched, setBrandFieldTouched] = useState({
+    eventName: false,
+    tagline: false,
+    offerPrefix: false,
+  });
 
   // Inline Add Prize Modal State
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -70,12 +91,14 @@ export function BrandCampaignManager() {
   // Load from server on mount
   useEffect(() => {
     let isMounted = true;
-    Promise.all([fetchServerBrandConfig(), fetchServerWheelInventory()])
-      .then(([config, items]) => {
+    fetchServerBrandSetup()
+      .then(({ brandConfig: config, items, customBrands: loadedCustomBrands }) => {
         if (!isMounted) return;
+        setCustomBrands(loadedCustomBrands || []);
         if (config) {
           setBrandConfig(config);
-          const found = BRAND_PRESETS.find(
+          const allPresets = [...BRAND_PRESETS, ...(loadedCustomBrands || [])];
+          const found = allPresets.find(
             (p) => p.config.brandName.toLowerCase() === config.brandName.toLowerCase()
           );
           if (found) setSelectedPreset(found.id);
@@ -97,23 +120,186 @@ export function BrandCampaignManager() {
     };
   }, []);
 
+  const allPresets = [...BRAND_PRESETS, ...customBrands];
+
   // Handle Preset Switching
   const handleSelectPreset = (presetId: string) => {
-    setSelectedPreset(presetId);
-    const preset = BRAND_PRESETS.find((p) => p.id === presetId);
+    const preset = allPresets.find((p) => p.id === presetId);
     if (!preset) return;
 
     if (
       confirm(
-        `Switch Lucky Wheel brand to "${preset.name}"?\n\nThis will load the recommended brand settings and set 30 stock for each prize slice.`
+        `Switch Lucky Wheel brand to "${preset.name}"?\n\nThis will load the brand settings and ${
+          preset.isCustom ? "its saved prizes" : "set 30 stock for each prize slice"
+        }.`
       )
     ) {
+      setSelectedPreset(presetId);
       setBrandConfig({
         ...preset.config,
         updatedAt: new Date().toISOString(),
       });
-      setInventory(preset.inventory.map((it) => ({ ...it, quantity: 30 })));
-      setSimulationLog(`Loaded preset for ${preset.config.brandName} with 30 stock per prize.`);
+      setInventory(
+        preset.isCustom
+          ? preset.inventory.map((it) => ({ ...it }))
+          : preset.inventory.map((it) => ({ ...it, quantity: 30 }))
+      );
+      setSimulationLog(
+        `Loaded preset for ${preset.config.brandName}. Click "Save Brand Setup" to deploy to /spin.`
+      );
+    }
+  };
+
+  const handleOpenCreateBrandModal = () => {
+    setNewBrandForm({
+      brandName: "",
+      eventName: "",
+      tagline: "",
+      offerPrefix: "",
+      eventDate: "Upcoming Salon Event",
+      eventVenue: brandConfig.eventVenue || "Belezia Salon, Laxmi Nagar",
+      disclaimerTerms: DEFAULT_KANPEKI_CONFIG.disclaimerTerms,
+      isSpinActive: false,
+      prizeSource: "default",
+      activateNow: true,
+    });
+    setBrandFieldTouched({ eventName: false, tagline: false, offerPrefix: false });
+    setCreateBrandError(null);
+    setIsCreateBrandModalOpen(true);
+  };
+
+  const handleNewBrandNameChange = (val: string) => {
+    const trimmed = val.trim();
+    setNewBrandForm((prev) => ({
+      ...prev,
+      brandName: val,
+      offerPrefix: brandFieldTouched.offerPrefix
+        ? prev.offerPrefix
+        : trimmed
+        ? buildOfferPrefixFromBrand(trimmed)
+        : "",
+      eventName: brandFieldTouched.eventName
+        ? prev.eventName
+        : trimmed
+        ? `${trimmed} Luxury Skin & Hair Event`
+        : "",
+      tagline: brandFieldTouched.tagline
+        ? prev.tagline
+        : trimmed
+        ? `Exclusive ${trimmed} Consultations & Guaranteed Lucky Wheel Rewards`
+        : "",
+    }));
+    setCreateBrandError(null);
+  };
+
+  const handleCreateNewBrand = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanBrandName = newBrandForm.brandName.trim();
+    if (!cleanBrandName) {
+      setCreateBrandError("Brand name is required.");
+      return;
+    }
+
+    const duplicate = allPresets.find(
+      (p) => p.config.brandName.toLowerCase() === cleanBrandName.toLowerCase()
+    );
+    if (duplicate) {
+      setCreateBrandError(`A brand named "${duplicate.config.brandName}" already exists.`);
+      return;
+    }
+
+    setIsCreatingBrand(true);
+    setCreateBrandError(null);
+
+    try {
+      const brandId = `custom-${Date.now()}`;
+      const rawPrefix = (newBrandForm.offerPrefix || buildOfferPrefixFromBrand(cleanBrandName)).trim().toUpperCase();
+      const offerPrefix = rawPrefix.endsWith("-") ? rawPrefix : `${rawPrefix}-`;
+
+      const newConfig: SpinBrandConfig = {
+        brandName: cleanBrandName,
+        eventName: newBrandForm.eventName.trim() || `${cleanBrandName} Luxury Event`,
+        tagline:
+          newBrandForm.tagline.trim() ||
+          `Exclusive ${cleanBrandName} Consultations & Guaranteed Lucky Wheel Rewards`,
+        disclaimerTerms: newBrandForm.disclaimerTerms.trim() || DEFAULT_KANPEKI_CONFIG.disclaimerTerms,
+        eventDate: newBrandForm.eventDate.trim() || "Upcoming Salon Event",
+        eventVenue: newBrandForm.eventVenue.trim() || "Belezia Salon, Laxmi Nagar",
+        offerPrefix,
+        isSpinActive: newBrandForm.isSpinActive,
+        instagramUrl: DEFAULT_KANPEKI_CONFIG.instagramUrl,
+        instagramHandle: DEFAULT_KANPEKI_CONFIG.instagramHandle,
+        updatedAt: new Date().toISOString(),
+      };
+
+      const sourcePrizes =
+        newBrandForm.prizeSource === "current" && inventory.length > 0
+          ? inventory
+          : DEFAULT_KANPEKI_INVENTORY;
+      const newInventory: WheelInventoryItem[] = sourcePrizes.map((it, idx) => ({
+        ...it,
+        id: `${brandId}-prize-${idx + 1}`,
+        quantity: 30,
+        is_active: true,
+        created_at: new Date().toISOString(),
+      }));
+
+      const newBrand: BrandPreset = {
+        id: brandId,
+        name: cleanBrandName,
+        config: newConfig,
+        inventory: newInventory,
+        isCustom: true,
+      };
+
+      const res = await saveServerCustomBrand(newBrand);
+      if (!res.success) {
+        setCreateBrandError("Failed to save new brand to cloud database. Please try again.");
+        return;
+      }
+
+      setCustomBrands(res.customBrands || [...customBrands, newBrand]);
+
+      if (newBrandForm.activateNow) {
+        const deployed = await updateServerBrandConfig(newConfig, newInventory);
+        setBrandConfig(newConfig);
+        setInventory(newInventory);
+        setSelectedPreset(newBrand.id);
+        if (deployed) {
+          setSaveSuccess(true);
+          setTimeout(() => setSaveSuccess(false), 4000);
+          setSimulationLog(
+            `🎉 Created & deployed brand "${cleanBrandName}"! You can customize its prizes below.`
+          );
+        }
+      } else {
+        setSimulationLog(
+          `✅ Created new brand "${cleanBrandName}" in your Brand Presets list. Select it anytime to activate.`
+        );
+      }
+
+      setIsCreateBrandModalOpen(false);
+    } catch {
+      setCreateBrandError("Error creating brand. Please check your connection.");
+    } finally {
+      setIsCreatingBrand(false);
+    }
+  };
+
+  const handleDeleteCustomBrand = async (e: React.MouseEvent, brand: BrandPreset) => {
+    e.stopPropagation();
+    if (!confirm(`Delete custom brand "${brand.name}" from your saved presets?`)) {
+      return;
+    }
+    const res = await deleteServerCustomBrand(brand.id);
+    if (res.success) {
+      setCustomBrands(res.customBrands || customBrands.filter((b) => b.id !== brand.id));
+      if (selectedPreset === brand.id) {
+        setSelectedPreset("custom");
+      }
+      setSimulationLog(`🗑️ Deleted custom brand preset "${brand.name}".`);
+    } else {
+      alert("Failed to delete custom brand. Please try again.");
     }
   };
 
@@ -228,6 +414,19 @@ export function BrandCampaignManager() {
     try {
       const ok = await updateServerBrandConfig(brandConfig, inventory);
       if (ok) {
+        const activeCustomBrand = customBrands.find((b) => b.id === selectedPreset);
+        if (activeCustomBrand) {
+          const updatedPreset: BrandPreset = {
+            ...activeCustomBrand,
+            name: brandConfig.brandName.trim() || activeCustomBrand.name,
+            config: { ...brandConfig, updatedAt: new Date().toISOString() },
+            inventory: inventory.map((it) => ({ ...it })),
+          };
+          const res = await saveServerCustomBrand(updatedPreset);
+          if (res.success && res.customBrands) {
+            setCustomBrands(res.customBrands);
+          }
+        }
         setSaveSuccess(true);
         setSimulationLog(
           `🎉 Successfully deployed Lucky Wheel for brand "${brandConfig.brandName}"! All tablets and customer links are now live.`
@@ -291,7 +490,8 @@ export function BrandCampaignManager() {
               Lucky Wheel Brand &amp; Campaign Setup
             </h2>
             <p className="text-xs text-zinc-400 max-w-2xl leading-relaxed">
-              Configure the Lucky Wheel for any partner brand (currently <strong>Kanpeki</strong>).
+              Configure the Lucky Wheel for any partner brand (currently{" "}
+              <strong>{brandConfig.brandName || "Kanpeki"}</strong>).
               Stock automatically decrements in real-time when customers win prizes (e.g. 30 → 29).
             </p>
           </div>
@@ -333,46 +533,82 @@ export function BrandCampaignManager() {
       </div>
 
       {/* ========================================================================= */}
-      {/* 2. 1-CLICK BRAND PRESET SELECTOR */}
+      {/* 2. 1-CLICK BRAND PRESET SELECTOR + CREATE NEW BRAND */}
       {/* ========================================================================= */}
       <div className="p-4 sm:p-5 rounded-3xl bg-zinc-900/80 border border-zinc-800 shadow-xl space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Sliders className="h-4 w-4 text-pink-400" />
             <h3 className="text-sm font-extrabold text-white">Choose Brand Preset</h3>
+            <span className="text-[11px] text-zinc-400 hidden md:inline">
+              • 1-Click pre-fills brand rules &amp; prizes
+            </span>
           </div>
-          <span className="text-[11px] text-zinc-400">1-Click pre-fills brand rules &amp; prizes</span>
+          <button
+            type="button"
+            onClick={handleOpenCreateBrandModal}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-pink-600 to-purple-600 hover:brightness-110 text-white text-xs font-extrabold shadow-md shadow-pink-600/25 transition-all cursor-pointer shrink-0"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Add New Brand</span>
+          </button>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {BRAND_PRESETS.map((preset) => {
+          {allPresets.map((preset) => {
             const isSelected = selectedPreset === preset.id;
             return (
-              <button
+              <div
                 key={preset.id}
-                type="button"
+                role="button"
+                tabIndex={0}
                 onClick={() => handleSelectPreset(preset.id)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    handleSelectPreset(preset.id);
+                  }
+                }}
                 className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-2 ${
                   isSelected
                     ? "bg-pink-950/40 border-pink-500/60 shadow-lg shadow-pink-600/20 ring-1 ring-pink-500/50"
                     : "bg-zinc-950/60 border-zinc-800 hover:bg-zinc-800/50 hover:border-zinc-700"
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-black text-white">{preset.name}</span>
-                  {isSelected && (
-                    <span className="flex items-center gap-1 text-[10px] font-mono text-pink-300 font-bold px-1.5 py-0.5 rounded-full bg-pink-500/20 border border-pink-500/40">
-                      <Check className="h-3 w-3" /> Selected
-                    </span>
-                  )}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-xs font-black text-white truncate">{preset.name}</span>
+                    {preset.isCustom && (
+                      <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-md bg-purple-500/20 text-purple-300 border border-purple-500/30 font-bold shrink-0">
+                        Custom
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {isSelected && (
+                      <span className="flex items-center gap-1 text-[10px] font-mono text-pink-300 font-bold px-1.5 py-0.5 rounded-full bg-pink-500/20 border border-pink-500/40">
+                        <Check className="h-3 w-3" /> Selected
+                      </span>
+                    )}
+                    {preset.isCustom && (
+                      <button
+                        type="button"
+                        onClick={(e) => handleDeleteCustomBrand(e, preset)}
+                        className="p-1 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-950/40 transition-colors cursor-pointer"
+                        title={`Delete custom brand ${preset.name}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <p className="text-[11px] text-zinc-400 line-clamp-2">{preset.config.tagline}</p>
                 <div className="flex items-center gap-2 pt-1 border-t border-zinc-800/80 text-[10px] font-mono text-zinc-400">
                   <span>Prefix: {preset.config.offerPrefix}</span>
                   <span>•</span>
-                  <span>4 Prizes (30 each)</span>
+                  <span>{preset.inventory.length} Prizes</span>
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>
@@ -802,6 +1038,207 @@ export function BrandCampaignManager() {
                   className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold shadow-md cursor-pointer"
                 >
                   Add to Pool (30 Units)
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* 5B. CREATE NEW BRAND CAMPAIGN MODAL */}
+      {/* ========================================================================= */}
+      {isCreateBrandModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in">
+          <div className="relative w-full max-w-lg rounded-3xl bg-zinc-950 border border-zinc-800 p-5 sm:p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+              <div>
+                <h3 className="text-sm sm:text-base font-extrabold text-white flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-pink-400" />
+                  <span>Create New Brand Campaign</span>
+                </h3>
+                <p className="text-[11px] text-zinc-400 mt-0.5">
+                  Add a new partner brand preset (like Kanpeki or L&apos;Oréal) to reuse anytime.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCreateBrandModalOpen(false)}
+                className="p-1.5 rounded-lg bg-zinc-900 text-zinc-400 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateNewBrand} className="space-y-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-zinc-300">Brand Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={newBrandForm.brandName}
+                    onChange={(e) => handleNewBrandNameChange(e.target.value)}
+                    placeholder="e.g. Schwarzkopf, Olaplex"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-white text-xs font-semibold focus:outline-none focus:border-pink-500"
+                    autoFocus
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-zinc-300">Offer Code Prefix *</label>
+                  <input
+                    type="text"
+                    required
+                    value={newBrandForm.offerPrefix}
+                    onChange={(e) => {
+                      setBrandFieldTouched((t) => ({ ...t, offerPrefix: true }));
+                      setNewBrandForm({ ...newBrandForm, offerPrefix: e.target.value.toUpperCase() });
+                    }}
+                    placeholder="e.g. BZ-OLAPLEX-"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-white text-xs font-mono font-bold uppercase focus:outline-none focus:border-pink-500"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-zinc-300">Campaign Event Headline</label>
+                <input
+                  type="text"
+                  value={newBrandForm.eventName}
+                  onChange={(e) => {
+                    setBrandFieldTouched((t) => ({ ...t, eventName: true }));
+                    setNewBrandForm({ ...newBrandForm, eventName: e.target.value });
+                  }}
+                  placeholder="e.g. Olaplex Bond Repair Consultation Event"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-white text-xs focus:outline-none focus:border-pink-500"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-zinc-300">Event Tagline / Subtitle</label>
+                <input
+                  type="text"
+                  value={newBrandForm.tagline}
+                  onChange={(e) => {
+                    setBrandFieldTouched((t) => ({ ...t, tagline: true }));
+                    setNewBrandForm({ ...newBrandForm, tagline: e.target.value });
+                  }}
+                  placeholder="e.g. Exclusive Hair Consultations & Guaranteed Lucky Wheel Rewards"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-white text-xs focus:outline-none focus:border-pink-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-zinc-300">Event Date &amp; Time</label>
+                  <input
+                    type="text"
+                    value={newBrandForm.eventDate}
+                    onChange={(e) => setNewBrandForm({ ...newBrandForm, eventDate: e.target.value })}
+                    placeholder="e.g. Saturday, December 20, 2026"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-white text-xs focus:outline-none focus:border-pink-500"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-zinc-300">Salon Venue</label>
+                  <input
+                    type="text"
+                    value={newBrandForm.eventVenue}
+                    onChange={(e) => setNewBrandForm({ ...newBrandForm, eventVenue: e.target.value })}
+                    placeholder="e.g. Belezia Salon, Laxmi Nagar"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-white text-xs focus:outline-none focus:border-pink-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-zinc-300">Initial Wheel Prizes</label>
+                  <select
+                    value={newBrandForm.prizeSource}
+                    onChange={(e) =>
+                      setNewBrandForm({
+                        ...newBrandForm,
+                        prizeSource: e.target.value as "default" | "current",
+                      })
+                    }
+                    className="w-full px-3 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-white text-xs focus:outline-none"
+                  >
+                    <option value="default">4 Default Salon Prizes (30 each)</option>
+                    <option value="current">Copy Current Pool Prizes (30 each)</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-zinc-300">Initial Public Status</label>
+                  <select
+                    value={newBrandForm.isSpinActive ? "active" : "concluded"}
+                    onChange={(e) =>
+                      setNewBrandForm({
+                        ...newBrandForm,
+                        isSpinActive: e.target.value === "active",
+                      })
+                    }
+                    className="w-full px-3 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-white text-xs focus:outline-none"
+                  >
+                    <option value="concluded">Concluded / Thank You Mode (Off)</option>
+                    <option value="active">Live Spin The Wheel Game (On)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-zinc-300">Event Disclaimer &amp; Terms</label>
+                <textarea
+                  rows={2}
+                  value={newBrandForm.disclaimerTerms}
+                  onChange={(e) =>
+                    setNewBrandForm({ ...newBrandForm, disclaimerTerms: e.target.value })
+                  }
+                  className="w-full px-3.5 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-white text-xs font-mono focus:outline-none focus:border-pink-500"
+                />
+              </div>
+
+              <label className="flex items-center gap-2.5 p-3 rounded-xl bg-zinc-900/80 border border-zinc-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newBrandForm.activateNow}
+                  onChange={(e) =>
+                    setNewBrandForm({ ...newBrandForm, activateNow: e.target.checked })
+                  }
+                  className="h-4 w-4 rounded accent-pink-500 cursor-pointer"
+                />
+                <span className="text-xs font-semibold text-zinc-200">
+                  Activate &amp; deploy this brand immediately after creating
+                </span>
+              </label>
+
+              {createBrandError && (
+                <div className="p-2.5 rounded-xl bg-rose-950/70 border border-rose-500/50 text-rose-200 text-xs font-semibold">
+                  {createBrandError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setIsCreateBrandModalOpen(false)}
+                  className="px-3.5 py-2 rounded-xl bg-zinc-900 text-zinc-300 text-xs font-bold hover:bg-zinc-800 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isCreatingBrand}
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-pink-600 to-purple-600 hover:brightness-110 text-white text-xs font-extrabold shadow-md cursor-pointer disabled:opacity-50"
+                >
+                  {isCreatingBrand
+                    ? "Saving Brand..."
+                    : newBrandForm.activateNow
+                    ? "Create & Activate Brand"
+                    : "Save Brand Preset"}
                 </button>
               </div>
             </form>
