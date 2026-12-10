@@ -31,7 +31,7 @@ import {
   seedDefaultMembershipRules,
   generateNextMemberCardId,
 } from "@/lib/membershipUtils";
-import { SupabaseSync } from "@/lib/supabaseSync";
+import { SupabaseSync, getQuarterWindowStart } from "@/lib/supabaseSync";
 import { isSupabaseConfigured } from "@/lib/supabaseClient";
 import { calculateItemTotal } from "@/lib/calculations";
 import { normalizePhoneNumber, deduplicateCustomerArray } from "@/lib/customerUtils";
@@ -184,6 +184,8 @@ interface AppContextType {
   fetchInvoiceById: (invoiceId: string) => Promise<Invoice | null>;
   fetchDailySalesSummary: (startDate: string, endDate: string) => Promise<ServerDailySalesRow[] | null>;
   loadInvoicesForDateRange: (startDate: string, endDate: string) => Promise<Invoice[]>;
+  fetchAnalyticsData: (params?: { startDate?: string; endDate?: string }) => Promise<{ invoices: Invoice[]; expenses: Expense[] }>;
+  quarterWindowStartIso: string;
   syncIncremental: () => Promise<void>;
 
   // MEMBERSHIPS
@@ -250,6 +252,9 @@ export function AppProvider({
   // OFFLINE & SYNC STATE
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
+  const [quarterWindowStartIso, setQuarterWindowStartIso] = useState<string>(() =>
+    getQuarterWindowStart().toISOString()
+  );
   const isSyncingQueueRef = useRef(false);
 
   const initialLoadedRef = useRef(false);
@@ -352,6 +357,9 @@ export function AppProvider({
     if (isSupabaseConfigured()) {
       const cloudData = await SupabaseSync.loadAllData();
       if (cloudData) {
+        if (cloudData.windowStartIso) {
+          setQuarterWindowStartIso(cloudData.windowStartIso);
+        }
         if (cloudData.settings) {
           setSettings((prev) => (JSON.stringify(prev) !== JSON.stringify(cloudData.settings) ? cloudData.settings : prev));
           Storage.saveSettings(cloudData.settings);
@@ -392,7 +400,9 @@ export function AppProvider({
         if (cloudData.invoices) {
           // SAFE TWO-WAY MERGE: Never overwrite local unsynced invoices!
           const localInvoices = Storage.getInvoices();
-          const mergedInvoices = Storage.mergeInvoices(localInvoices, cloudData.invoices);
+          const mergedInvoices = Storage.mergeInvoices(localInvoices, cloudData.invoices, {
+            windowStartIso: cloudData.windowStartIso,
+          });
           setInvoices((prev) => {
             if (
               prev.length === mergedInvoices.length &&
@@ -1447,6 +1457,8 @@ export function AppProvider({
         fetchInvoiceById: SupabaseSync.fetchInvoiceById.bind(SupabaseSync),
         fetchDailySalesSummary: SupabaseSync.fetchDailySalesSummary.bind(SupabaseSync),
         loadInvoicesForDateRange,
+        fetchAnalyticsData: SupabaseSync.fetchAnalyticsData.bind(SupabaseSync),
+        quarterWindowStartIso,
         syncIncremental,
         membershipSettings,
         membershipRules,

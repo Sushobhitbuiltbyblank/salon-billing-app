@@ -1564,7 +1564,7 @@ export const Storage = {
   mergeInvoices(
     localInvoices: Invoice[],
     cloudInvoices: Invoice[],
-    options?: { isIncremental?: boolean }
+    options?: { isIncremental?: boolean; windowStartIso?: string }
   ): Invoice[] {
     const deletedSet = new Set(this.getDeletedInvoices());
     const pendingQueue = new Set(this.getPendingInvoiceSyncQueue());
@@ -1629,14 +1629,25 @@ export const Storage = {
 
     const mergedList: Invoice[] = [...validCloud];
 
+    const windowStartMs = options?.windowStartIso ? new Date(options.windowStartIso).getTime() : null;
+
     activeLocal.forEach((localInv) => {
       const existsById = localInv.id && cloudMap.has(localInv.id);
       const existsByNum = localInv.invoice_number && cloudNumberMap.has(localInv.invoice_number);
+      const isPending =
+        (localInv.id && pendingQueue.has(localInv.id)) ||
+        (localInv.invoice_number && pendingQueue.has(localInv.invoice_number));
 
       if (!existsById && !existsByNum) {
-        // Preserved! Cloud does not have this local invoice yet.
-        mergedList.push(localInv);
-      } else if (localInv.id && pendingQueue.has(localInv.id)) {
+        // When syncing a bounded window (e.g. 1 quarter), keep only pending offline bills
+        // or recent bills within the window; older synced bills stay in Supabase & archive.
+        const invTime = localInv.created_at ? new Date(localInv.created_at).getTime() : 0;
+        const outsideWindow =
+          windowStartMs !== null && !Number.isNaN(windowStartMs) && invTime > 0 && invTime < windowStartMs;
+        if (!outsideWindow || isPending) {
+          mergedList.push(localInv);
+        }
+      } else if (isPending) {
         // If locally modified while offline (e.g. voided), preserve local void state
         const cloudMatch =
           (localInv.id ? cloudMap.get(localInv.id) : null) ||

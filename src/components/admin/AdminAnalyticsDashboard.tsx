@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useApp } from "@/context/AppContext";
+import { Expense, Invoice } from "@/types";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -34,17 +35,206 @@ import {
   Award,
   Filter,
   CheckCircle2,
+  Loader2,
+  RotateCcw,
+  Database,
 } from "lucide-react";
 
-export function AdminAnalyticsDashboard() {
-  const { invoices, expenses, catalog, staff, categories, settings } = useApp();
+type AnalyticsTimeframe =
+  | "quarter"
+  | "month"
+  | "last_month"
+  | "30days"
+  | "7days"
+  | "today"
+  | "year"
+  | "custom"
+  | "all";
 
-  const [timeframe, setTimeframe] = useState<
-    "all" | "year" | "quarter" | "month" | "last_month" | "30days" | "7days" | "today" | "custom"
-  >("all");
+function parseLocalDateStartMs(dateStr: string): number {
+  if (!dateStr) return 0;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return new Date(`${dateStr}T00:00:00`).getTime();
+  }
+  return new Date(dateStr).getTime();
+}
+
+function parseLocalDateEndMs(dateStr: string): number {
+  if (!dateStr) return Infinity;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return new Date(`${dateStr}T23:59:59.999`).getTime();
+  }
+  return new Date(dateStr).getTime();
+}
+
+export function AdminAnalyticsDashboard() {
+  const {
+    invoices,
+    expenses,
+    catalog,
+    staff,
+    categories,
+    settings,
+    fetchAnalyticsData,
+    quarterWindowStartIso,
+  } = useApp();
+
+  const [timeframe, setTimeframe] = useState<AnalyticsTimeframe>("quarter");
 
   const [customStartDate, setCustomStartDate] = useState<string>("");
   const [customEndDate, setCustomEndDate] = useState<string>("");
+
+  // ON-DEMAND HISTORICAL DATA CACHE (LOADED ONLY WHEN USER REQUESTS > 1 QUARTER)
+  const [remoteDataset, setRemoteDataset] = useState<{
+    key: string;
+    invoices: Invoice[];
+    expenses: Expense[];
+  } | null>(null);
+  const [isLoadingRemote, setIsLoadingRemote] = useState<boolean>(false);
+  const [remoteError, setRemoteError] = useState<string | null>(null);
+  const remoteCacheRef = useRef<Map<string, { invoices: Invoice[]; expenses: Expense[] }>>(new Map());
+  const requestSeqRef = useRef<number>(0);
+
+  const quarterWindowStartMs = useMemo(
+    () => new Date(quarterWindowStartIso).getTime(),
+    [quarterWindowStartIso]
+  );
+
+  // Determine whether the active timeframe requires fetching older records beyond the cached 1-quarter window
+  const remoteRequestSpec = useMemo<{
+    needsRemote: boolean;
+    cacheKey: string;
+    startDate?: string;
+    endDate?: string;
+  }>(() => {
+    const now = new Date();
+    if (timeframe === "all") {
+      return { needsRemote: true, cacheKey: "all" };
+    }
+    if (timeframe === "year") {
+      const startOfYear = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
+      if (startOfYear.getTime() < quarterWindowStartMs) {
+        return {
+          needsRemote: true,
+          cacheKey: `year:${now.getFullYear()}`,
+          startDate: startOfYear.toISOString(),
+          endDate: new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).toISOString(),
+        };
+      }
+      return { needsRemote: false, cacheKey: "quarter" };
+    }
+    if (timeframe === "custom" && customStartDate) {
+      const customStartMs = parseLocalDateStartMs(customStartDate);
+      if (customStartMs < quarterWindowStartMs) {
+        const endIso = customEndDate
+          ? new Date(`${customEndDate}T23:59:59.999`).toISOString()
+          : new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).toISOString();
+        return {
+          needsRemote: true,
+          cacheKey: `custom:${customStartDate}:${customEndDate || "now"}`,
+          startDate: new Date(`${customStartDate}T00:00:00`).toISOString(),
+          endDate: endIso,
+        };
+      }
+    }
+    return { needsRemote: false, cacheKey: "quarter" };
+  }, [timeframe, customStartDate, customEndDate, quarterWindowStartMs]);
+
+  const loadRemoteRange = useCallback(
+    async (forceRefresh = false) => {
+      if (!remoteRequestSpec.needsRemote) {
+        setRemoteError(null);
+        return;
+      }
+
+      const { cacheKey, startDate, endDate } = remoteRequestSpec;
+
+      if (forceRefresh) {
+        remoteCacheRef.current.delete("all");
+        remoteCacheRef.current.delete(cacheKey);
+      } else {
+        const fullAllCache = remoteCacheRef.current.get("all");
+        if (fullAllCache) {
+          setRemoteDataset({ key: "all", ...fullAllCache });
+          setRemoteError(null);
+          return;
+        }
+        const cached = remoteCacheRef.current.get(cacheKey);
+        if (cached) {
+          setRemoteDataset({ key: cacheKey, ...cached });
+          setRemoteError(null);
+          return;
+        }
+      }
+
+      const seq = ++requestSeqRef.current;
+      setIsLoadingRemote(true);
+      setRemoteError(null);
+
+      try {
+        const result = await fetchAnalyticsData(
+          cacheKey === "all" ? undefined : { startDate, endDate }
+        );
+        if (seq !== requestSeqRef.current) return;
+
+        remoteCacheRef.current.set(cacheKey, result);
+        setRemoteDataset({ key: cacheKey, ...result });
+      } catch (err) {
+        if (seq !== requestSeqRef.current) return;
+        console.error("Failed to load on-demand analytics history:", err);
+        setRemoteError("Could not load full historical records from server. Showing cached 1-quarter data.");
+      } finally {
+        if (seq === requestSeqRef.current) {
+          setIsLoadingRemote(false);
+        }
+      }
+    },
+    [remoteRequestSpec, fetchAnalyticsData]
+  );
+
+  useEffect(() => {
+    if (remoteRequestSpec.needsRemote) {
+      loadRemoteRange(false);
+    } else {
+      setRemoteError(null);
+    }
+  }, [remoteRequestSpec, loadRemoteRange]);
+
+  // Combine pre-quarter on-demand historical records with live 1-quarter AppContext records
+  const { activeInvoices, activeExpenses } = useMemo(() => {
+    if (!remoteRequestSpec.needsRemote || !remoteDataset) {
+      return { activeInvoices: invoices, activeExpenses: expenses };
+    }
+
+    const invMap = new Map<string, Invoice>();
+    remoteDataset.invoices.forEach((inv) => {
+      const invMs = inv.created_at ? new Date(inv.created_at).getTime() : 0;
+      if (invMs < quarterWindowStartMs) {
+        const key = inv.id || inv.invoice_number;
+        if (key) invMap.set(key, inv);
+      }
+    });
+    invoices.forEach((inv) => {
+      const key = inv.id || inv.invoice_number;
+      if (key) invMap.set(key, inv);
+    });
+
+    const expMap = new Map<string, Expense>();
+    remoteDataset.expenses.forEach((exp) => {
+      const expMs = parseLocalDateStartMs(exp.expense_date);
+      if (expMs < quarterWindowStartMs) {
+        expMap.set(exp.id, exp);
+      }
+    });
+    expenses.forEach((exp) => {
+      expMap.set(exp.id, exp);
+    });
+
+    return {
+      activeInvoices: Array.from(invMap.values()),
+      activeExpenses: Array.from(expMap.values()),
+    };
+  }, [remoteRequestSpec.needsRemote, remoteDataset, invoices, expenses, quarterWindowStartMs]);
 
   // FILTER INVOICES & EXPENSES BASED ON SELECTED TIMEFRAME
   const { filteredInvoices, filteredExpenses } = useMemo(() => {
@@ -54,50 +244,40 @@ export function AdminAnalyticsDashboard() {
     const startOf30Days = new Date(now.getTime() - 30 * 86400000).getTime();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
     const startOfLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime();
-    const endOfLastMonth = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59).getTime();
+    const endOfLastMonth = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999).getTime();
     const currentQuarter = Math.floor(now.getMonth() / 3);
     const startOfQuarter = new Date(now.getFullYear(), currentQuarter * 3, 1).getTime();
     const startOfYear = new Date(now.getFullYear(), 0, 1).getTime();
 
-    const fInvoices = invoices.filter((inv) => {
+    const matchesTimeframe = (timestampMs: number) => {
+      if (timeframe === "today") return timestampMs >= startOfToday;
+      if (timeframe === "7days") return timestampMs >= startOf7Days;
+      if (timeframe === "30days") return timestampMs >= startOf30Days;
+      if (timeframe === "month") return timestampMs >= startOfMonth;
+      if (timeframe === "last_month") return timestampMs >= startOfLastMonth && timestampMs <= endOfLastMonth;
+      if (timeframe === "quarter") return timestampMs >= startOfQuarter;
+      if (timeframe === "year") return timestampMs >= startOfYear;
+      if (timeframe === "custom") {
+        if (customStartDate && timestampMs < parseLocalDateStartMs(customStartDate)) return false;
+        if (customEndDate && timestampMs > parseLocalDateEndMs(customEndDate)) return false;
+        return true;
+      }
+      return true; // "all"
+    };
+
+    const fInvoices = activeInvoices.filter((inv) => {
       if (inv.status === "void") return false;
       const invTime = new Date(inv.created_at).getTime();
-
-      if (timeframe === "today") return invTime >= startOfToday;
-      if (timeframe === "7days") return invTime >= startOf7Days;
-      if (timeframe === "30days") return invTime >= startOf30Days;
-      if (timeframe === "month") return invTime >= startOfMonth;
-      if (timeframe === "last_month") return invTime >= startOfLastMonth && invTime <= endOfLastMonth;
-      if (timeframe === "quarter") return invTime >= startOfQuarter;
-      if (timeframe === "year") return invTime >= startOfYear;
-      if (timeframe === "custom") {
-        if (customStartDate && invTime < new Date(customStartDate).getTime()) return false;
-        if (customEndDate && invTime > new Date(customEndDate + "T23:59:59").getTime()) return false;
-        return true;
-      }
-      return true; // "all"
+      return matchesTimeframe(invTime);
     });
 
-    const fExpenses = expenses.filter((exp) => {
-      const expTime = new Date(exp.expense_date).getTime();
-
-      if (timeframe === "today") return expTime >= startOfToday;
-      if (timeframe === "7days") return expTime >= startOf7Days;
-      if (timeframe === "30days") return expTime >= startOf30Days;
-      if (timeframe === "month") return expTime >= startOfMonth;
-      if (timeframe === "last_month") return expTime >= startOfLastMonth && expTime <= endOfLastMonth;
-      if (timeframe === "quarter") return expTime >= startOfQuarter;
-      if (timeframe === "year") return expTime >= startOfYear;
-      if (timeframe === "custom") {
-        if (customStartDate && expTime < new Date(customStartDate).getTime()) return false;
-        if (customEndDate && expTime > new Date(customEndDate + "T23:59:59").getTime()) return false;
-        return true;
-      }
-      return true; // "all"
+    const fExpenses = activeExpenses.filter((exp) => {
+      const expTime = parseLocalDateStartMs(exp.expense_date);
+      return matchesTimeframe(expTime);
     });
 
     return { filteredInvoices: fInvoices, filteredExpenses: fExpenses };
-  }, [invoices, expenses, timeframe, customStartDate, customEndDate]);
+  }, [activeInvoices, activeExpenses, timeframe, customStartDate, customEndDate]);
 
   // COMPUTE SUMMARY KPIS
   const kpis = useMemo(() => {
@@ -389,24 +569,51 @@ export function AdminAnalyticsDashboard() {
             </div>
           </div>
           <div>
-            <h2 className="text-lg sm:text-xl font-black text-white tracking-tight flex items-center gap-2">
+            <h2 className="text-lg sm:text-xl font-black text-white tracking-tight flex items-center gap-2 flex-wrap">
               <span>Executive Business Analytics</span>
               <Badge variant="purple" className="text-[10px] font-mono py-0 px-2 font-bold">
-                {timeframe === "all" ? "All Time Data" : timeframe.toUpperCase()}
+                {timeframe === "all"
+                  ? "All Time (On Demand)"
+                  : timeframe === "quarter"
+                  ? "This Quarter (1Q)"
+                  : timeframe.toUpperCase()}
               </Badge>
+              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-zinc-400 bg-zinc-900 border border-zinc-800 px-2 py-0.5 rounded-full">
+                <Database className="h-3 w-3 text-emerald-400" />
+                {remoteRequestSpec.needsRemote
+                  ? isLoadingRemote
+                    ? "Loading Historical Data..."
+                    : remoteDataset?.key === "all"
+                    ? "Full History Loaded"
+                    : "Extended Range Loaded"
+                  : "1 Quarter Cached (Efficient Mode)"}
+              </span>
             </h2>
             <p className="text-xs text-zinc-400">
-              Complete historical revenue intelligence, stylist production, profit margins, and retail reports.
+              Loads 1 quarter by default for fast performance. Select All Time, This Year, or older custom dates to fetch full history on demand.
             </p>
           </div>
         </div>
 
         {/* ACTIONS */}
         <div className="flex items-center gap-2 flex-wrap">
+          {remoteRequestSpec.needsRemote && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => loadRemoteRange(true)}
+              disabled={isLoadingRemote}
+              className="gap-1.5 text-xs text-zinc-300 hover:text-white border-zinc-700 hover:bg-zinc-800 h-9 px-3 cursor-pointer"
+            >
+              {isLoadingRemote ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+              <span>{isLoadingRemote ? "Loading..." : "Refresh History"}</span>
+            </Button>
+          )}
           <Button
             variant="outline"
             size="sm"
             onClick={handleExportCSV}
+            disabled={isLoadingRemote}
             className="gap-1.5 text-xs text-purple-300 hover:text-white border-purple-800/80 hover:bg-purple-950/60 h-9 px-3 cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" />
@@ -429,19 +636,19 @@ export function AdminAnalyticsDashboard() {
       <div className="p-2.5 bg-zinc-900/90 border border-zinc-800 rounded-2xl flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
         <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
           {[
-            { id: "all", label: "All Time (All Data)" },
-            { id: "year", label: "This Year" },
-            { id: "quarter", label: "This Quarter" },
+            { id: "quarter", label: "This Quarter (1Q)" },
             { id: "month", label: "This Month" },
             { id: "last_month", label: "Last Month" },
             { id: "30days", label: "Past 30 Days" },
             { id: "7days", label: "Past 7 Days" },
             { id: "today", label: "Today Only" },
+            { id: "year", label: "This Year (On Demand)" },
             { id: "custom", label: "Custom Range" },
+            { id: "all", label: "All Time (On Demand)" },
           ].map((t) => (
             <button
               key={t.id}
-              onClick={() => setTimeframe(t.id as any)}
+              onClick={() => setTimeframe(t.id as AnalyticsTimeframe)}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
                 timeframe === t.id
                   ? "bg-purple-600 text-white shadow-md shadow-purple-600/30"
@@ -472,6 +679,36 @@ export function AdminAnalyticsDashboard() {
           </div>
         )}
       </div>
+
+      {/* ON-DEMAND HISTORICAL FETCH STATUS BANNER */}
+      {(isLoadingRemote || remoteError) && (
+        <div
+          className={`px-4 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+            remoteError
+              ? "bg-amber-950/30 border-amber-700/50 text-amber-200"
+              : "bg-purple-950/30 border-purple-700/50 text-purple-200"
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {isLoadingRemote && <Loader2 className="h-4 w-4 animate-spin text-purple-400 shrink-0" />}
+            <span>
+              {isLoadingRemote
+                ? "Fetching historical invoices and expenses on demand from database..."
+                : remoteError}
+            </span>
+          </div>
+          {remoteError && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => loadRemoteRange(true)}
+              className="h-7 px-2.5 text-[11px] border-amber-600/60 text-amber-200 hover:bg-amber-900/40 cursor-pointer"
+            >
+              Retry
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* MASTER KPI SUMMARY CARDS (6 GRID) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">

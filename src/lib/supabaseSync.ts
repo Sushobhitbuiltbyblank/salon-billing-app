@@ -39,6 +39,33 @@ import { cleanPhoneNumber, SALON_EVENT_DATE, SALON_EVENT_VENUE, LOREAL_EVENT_TER
 export const isValidUUID = (str?: string | null): boolean =>
   Boolean(str && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str));
 
+function formatLocalDateYmd(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Returns the start of the active 1-quarter sync window (earlier of current calendar
+ * quarter start or 90 days ago) so initial boot loads ~1 quarter of records while
+ * still covering "This Quarter", "Last Month", and "Past 30 Days".
+ */
+export function getQuarterWindowStart(referenceDate: Date = new Date()): Date {
+  const currentQuarter = Math.floor(referenceDate.getMonth() / 3);
+  const startOfCurrentQuarter = new Date(referenceDate.getFullYear(), currentQuarter * 3, 1, 0, 0, 0, 0);
+  const ninetyDaysAgo = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate() - 90,
+    0,
+    0,
+    0,
+    0
+  );
+  return startOfCurrentQuarter.getTime() <= ninetyDaysAgo.getTime() ? startOfCurrentQuarter : ninetyDaysAgo;
+}
+
 export function encodePackageSku(packageServiceIds?: string[], regularPrice?: number): string {
   const shortIds = (packageServiceIds || []).map((id) => id.replace(/-/g, "").slice(-8));
   const str = `P:${Math.round(regularPrice || 0)}|${shortIds.join(",")}`;
@@ -181,12 +208,34 @@ export const SupabaseSync = {
     };
   },
 
-  // 1. FETCH ALL DATA FROM SUPABASE
-  async loadAllData() {
+  // 1. FETCH INITIAL APP DATA FROM SUPABASE (SCOPED TO 1 QUARTER BY DEFAULT)
+  async loadAllData(options?: { includeAllHistory?: boolean }) {
     if (!isSupabaseConfigured() || !supabase) return null;
 
     try {
       const nowIso = new Date().toISOString();
+      const windowStart = getQuarterWindowStart();
+      const windowStartIso = windowStart.toISOString();
+      const windowStartDate = formatLocalDateYmd(windowStart);
+
+      const invoicesQuery = options?.includeAllHistory
+        ? supabase.from("invoices").select("*, invoice_items(*)").order("created_at", { ascending: false }).limit(2000)
+        : supabase
+            .from("invoices")
+            .select("*, invoice_items(*)")
+            .gte("created_at", windowStartIso)
+            .order("created_at", { ascending: false })
+            .limit(2000);
+
+      const expensesQuery = options?.includeAllHistory
+        ? supabase.from("expenses").select("*").order("expense_date", { ascending: false }).limit(5000)
+        : supabase
+            .from("expenses")
+            .select("*")
+            .gte("expense_date", windowStartDate)
+            .order("expense_date", { ascending: false })
+            .limit(2000);
+
       const [
         settingsRes,
         staffRes,
@@ -196,21 +245,20 @@ export const SupabaseSync = {
         invoicesRes,
         expensesRes,
         usersRes,
-        wheelInventoryRes,
       ] = await Promise.all([
         supabase.from("salon_settings").select("*").single(),
         supabase.from("staff").select("*").order("name").limit(500),
         supabase.from("categories").select("*").order("name").limit(500),
         supabase.from("catalog_items").select("*").order("name").limit(2000),
         supabase.from("customers").select("*").order("created_at", { ascending: false }).limit(5000),
-        supabase.from("invoices").select("*, invoice_items(*)").order("created_at", { ascending: false }).limit(2000),
-        supabase.from("expenses").select("*").order("expense_date", { ascending: false }).limit(5000),
+        invoicesQuery,
+        expensesQuery,
         supabase.from("app_users").select("*").order("role").limit(100),
-        supabase.from("wheel_inventory").select("*").order("created_at").limit(100),
       ]);
 
       return {
         syncTimestamp: nowIso,
+        windowStartIso: options?.includeAllHistory ? undefined : windowStartIso,
         settings: settingsRes.data || null,
         staff: (staffRes.data || []).map((s: any) => {
           let parsedNotes = s.notes || "";
@@ -509,6 +557,133 @@ export const SupabaseSync = {
       limit,
     });
     return res.invoices;
+  },
+
+  /**
+   * Paginated on-demand invoice loader for analytics timeframes (Year / All Time / Custom).
+   * Pages in 1,000-row batches so PostgREST row limits never silently truncate historical reports.
+   */
+  async fetchAllInvoicesInRange(params?: {
+    startDate?: string;
+    endDate?: string;
+    maxRows?: number;
+  }): Promise<Invoice[]> {
+    if (!isSupabaseConfigured() || !supabase) return [];
+
+    const pageSize = 1000;
+    const maxRows = params?.maxRows ?? 20000;
+    const allInvoices: Invoice[] = [];
+    let offset = 0;
+
+    while (offset < maxRows) {
+      let query = supabase
+        .from("invoices")
+        .select("*, invoice_items(*)")
+        .order("created_at", { ascending: false })
+        .range(offset, offset + pageSize - 1);
+
+      if (params?.startDate) {
+        query = query.gte("created_at", params.startDate);
+      }
+      if (params?.endDate) {
+        query = query.lte("created_at", params.endDate);
+      }
+
+      const { data, error } = await query;
+      if (error) {
+        console.error("Supabase fetchAllInvoicesInRange error:", error);
+        throw error;
+      }
+
+      const batch = (data || []).map((inv: any) => this.mapRemoteInvoice(inv));
+      allInvoices.push(...batch);
+
+      if (batch.length < pageSize) {
+        break;
+      }
+      offset += pageSize;
+    }
+
+    return allInvoices;
+  },
+
+  /**
+   * Paginated on-demand expense loader for analytics timeframes (Year / All Time / Custom).
+   */
+  async fetchExpensesByDateRange(params?: {
+    startDate?: string;
+    endDate?: string;
+    maxRows?: number;
+  }): Promise<Expense[]> {
+    if (!isSupabaseConfigured() || !supabase) return [];
+
+    const pageSize = 1000;
+    const maxRows = params?.maxRows ?? 20000;
+    const allExpenses: Expense[] = [];
+    let offset = 0;
+
+    const toYmd = (val?: string) => {
+      if (!val) return undefined;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(val)) return val;
+      const parsed = new Date(val);
+      return Number.isNaN(parsed.getTime()) ? val.slice(0, 10) : formatLocalDateYmd(parsed);
+    };
+
+    const startYmd = toYmd(params?.startDate);
+    const endYmd = toYmd(params?.endDate);
+
+    while (offset < maxRows) {
+      let query = supabase
+        .from("expenses")
+        .select("*")
+        .order("expense_date", { ascending: false })
+        .range(offset, offset + pageSize - 1);
+
+      if (startYmd) {
+        query = query.gte("expense_date", startYmd);
+      }
+      if (endYmd) {
+        query = query.lte("expense_date", endYmd);
+      }
+
+      const { data, error } = await query;
+      if (error) {
+        console.error("Supabase fetchExpensesByDateRange error:", error);
+        throw error;
+      }
+
+      const batch: Expense[] = (data || []).map((e: any) => ({
+        ...e,
+        amount: Number(e.amount) || 0,
+      }));
+      allExpenses.push(...batch);
+
+      if (batch.length < pageSize) {
+        break;
+      }
+      offset += pageSize;
+    }
+
+    return allExpenses;
+  },
+
+  /**
+   * On-demand analytics dataset loader (invoices + expenses) for historical ranges.
+   */
+  async fetchAnalyticsData(params?: {
+    startDate?: string;
+    endDate?: string;
+  }): Promise<{ invoices: Invoice[]; expenses: Expense[] }> {
+    if (!isSupabaseConfigured() || !supabase) {
+      return { invoices: Storage.getInvoicesArchive(), expenses: Storage.getExpenses() };
+    }
+
+    const [invoices, expenses] = await Promise.all([
+      this.fetchAllInvoicesInRange(params),
+      this.fetchExpensesByDateRange(params),
+    ]);
+
+    return { invoices, expenses };
   },
 
   /**
