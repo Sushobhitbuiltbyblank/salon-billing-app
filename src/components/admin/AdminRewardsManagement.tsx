@@ -19,21 +19,9 @@ import {
   CheckCircle2,
   Search,
   Layers,
-  ShieldCheck,
-  ShieldAlert,
-  Copy,
-  Check,
   User,
   Phone,
-  Calendar,
-  Clock,
-  MapPin,
   AlertTriangle,
-  FileDown,
-  MessageCircle,
-  ShoppingBag,
-  RotateCcw,
-  ClipboardPaste,
   Trash2,
   RefreshCw,
   ChevronLeft,
@@ -44,31 +32,11 @@ import {
 } from "lucide-react";
 import { WheelInventoryManager } from "./WheelInventoryManager";
 import { BrandCampaignManager } from "./BrandCampaignManager";
-import { OfferVoucherCard } from "@/components/rewards/OfferVoucherCard";
 import { DEFAULT_KANPEKI_CONFIG, SpinBrandConfig } from "@/types/rewards";
-import {
-  LOREAL_EVENT_TERMS,
-  cleanPhoneNumber,
-  getSalonBookingWhatsAppUrl,
-} from "@/lib/whatsapp";
-
-interface VerificationDetails {
-  id: string;
-  offerToken: string;
-  customerName: string;
-  phoneNumber: string;
-  wonItem: string;
-  prizeId?: string;
-  isRedeemed: boolean;
-  redeemedAt?: string;
-  createdAt: string;
-  eventDate: string;
-  terms: string;
-  venue: string;
-}
+import { cleanPhoneNumber } from "@/lib/whatsapp";
 
 interface AdminRewardsManagementProps {
-  initialSubTab?: "brand" | "verify" | "pool" | "claims";
+  initialSubTab?: "brand" | "pool" | "claims";
   isAdmin?: boolean;
 }
 
@@ -78,15 +46,12 @@ export function AdminRewardsManagement({
 }: AdminRewardsManagementProps = {}) {
   const {
     wheelInventory,
-    verifyOfferById,
-    catalog,
-    addDraftItem,
     deleteClaimRecord,
     clearAllClaimRecords,
   } = useApp();
 
   const [claimLogs, setClaimLogs] = useState<SpinClaimRecord[]>([]);
-  const [activeSubTab, setActiveSubTab] = useState<"brand" | "verify" | "pool" | "claims">(initialSubTab);
+  const [activeSubTab, setActiveSubTab] = useState<"brand" | "pool" | "claims">(initialSubTab);
   const [searchLog, setSearchLog] = useState("");
 
   // Pagination state (10 per page as requested)
@@ -96,21 +61,7 @@ export function AdminRewardsManagement({
   const [totalClaimsCount, setTotalClaimsCount] = useState<number>(0);
   const [totalFilteredCount, setTotalFilteredCount] = useState<number>(0);
 
-  // Verification Input & Result State
-  const [inputOfferId, setInputOfferId] = useState("");
-  const [isVerifying, setIsVerifying] = useState(false);
-  const [verificationResult, setVerificationResult] = useState<{
-    attempted: boolean;
-    isValid: boolean;
-    offerDetails: VerificationDetails | null;
-    error?: string;
-  } | null>(null);
-
-  const [copiedId, setCopiedId] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [selectedVoucherForModal, setSelectedVoucherForModal] = useState<VerificationDetails | null>(
-    null
-  );
   const [brandConfig, setBrandConfig] = useState<SpinBrandConfig>(DEFAULT_KANPEKI_CONFIG);
 
   useEffect(() => {
@@ -319,110 +270,6 @@ export function AdminRewardsManagement({
     showToast("🗑️ All claim history deleted successfully!");
   };
 
-  // Handle Offer Verification by Unique ID
-  const handleVerifyOffer = async (idToVerify?: string) => {
-    const targetId = (idToVerify || inputOfferId).trim();
-    if (!targetId) {
-      showToast("Please enter a Unique Offer ID to verify");
-      return;
-    }
-
-    setIsVerifying(true);
-    try {
-      const result = await verifyOfferById(targetId);
-      if (result.isValid && result.offerDetails) {
-        setVerificationResult({
-          attempted: true,
-          isValid: true,
-          offerDetails: result.offerDetails,
-        });
-        showToast("✅ Offer successfully verified!");
-      } else {
-        setVerificationResult({
-          attempted: true,
-          isValid: false,
-          offerDetails: null,
-          error:
-            result.error ||
-            `No matching offer found with Unique ID "${targetId}". Check ID or confirm customer completed spin.`,
-        });
-      }
-    } catch (err) {
-      console.error("Verification error:", err);
-      setVerificationResult({
-        attempted: true,
-        isValid: false,
-        offerDetails: null,
-        error: "An error occurred while verifying the offer. Please try again.",
-      });
-    } finally {
-      setIsVerifying(false);
-    }
-  };
-
-  // Quick Paste from Clipboard
-  const handlePasteOfferId = async () => {
-    try {
-      const text = await navigator.clipboard.readText();
-      if (text && text.trim()) {
-        setInputOfferId(text.trim());
-        handleVerifyOffer(text.trim());
-      }
-    } catch {
-      showToast("Clipboard paste not allowed. Please type the Offer ID.");
-    }
-  };
-
-  // Copy Offer ID to Clipboard
-  const handleCopyOfferId = async (id: string) => {
-    try {
-      await navigator.clipboard.writeText(id);
-      setCopiedId(true);
-      showToast("📋 Offer ID copied!");
-      setTimeout(() => setCopiedId(false), 2000);
-    } catch {
-      showToast("Failed to copy ID");
-    }
-  };
-
-  // Apply Verified Offer directly to Active POS Cart
-  const handleApplyToPOS = (offer: VerificationDetails) => {
-    // Check if won item matches a service or discount
-    const service = catalog.find(
-      (c) =>
-        c.type === "service" &&
-        (c.name.toLowerCase().includes("detan") ||
-          c.name.toLowerCase().includes("spa") ||
-          c.name.toLowerCase().includes("hair") ||
-          offer.wonItem.toLowerCase().includes(c.name.toLowerCase()))
-    );
-
-    if (service) {
-      addDraftItem({
-        ...service,
-        price: 0, // 100% complimentary
-      });
-      showToast(`Applied complimentary "${service.name}" (₹0) to current active POS bill!`);
-    } else {
-      showToast(
-        `Applied reward "${offer.wonItem}" (Offer ID: ${offer.offerToken}) to active billing transaction!`
-      );
-    }
-  };
-
-  // Send WhatsApp verification confirmation
-  const handleSendWhatsAppConfirmation = (offer: VerificationDetails) => {
-    const url = getSalonBookingWhatsAppUrl({
-      customerName: offer.customerName,
-      customerPhone: cleanPhoneNumber(offer.phoneNumber),
-      wonItem: offer.wonItem,
-      offerId: offer.offerToken,
-      eventDate: offer.eventDate,
-      salonName: offer.venue,
-    });
-    window.open(url, "_blank");
-  };
-
   // Claims for current page
   const filteredClaims = claimLogs;
 
@@ -448,7 +295,7 @@ export function AdminRewardsManagement({
             </Badge>
           </div>
           <p className="text-xs text-zinc-400 mt-1">
-            Verify customer Offer IDs, check campaign terms &amp; reward details, manage pool stock, and audit claims.
+            Configure campaign brand setup &amp; rules, manage pool stock inventory, and view customer claim history.
           </p>
         </div>
       </div>
@@ -471,23 +318,7 @@ export function AdminRewardsManagement({
           </span>
         </button>
 
-        {/* TAB 1: VERIFY OFFER ID */}
-        <button
-          onClick={() => setActiveSubTab("verify")}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-            activeSubTab === "verify"
-              ? "bg-purple-600 text-white shadow-md shadow-purple-600/30 font-black"
-              : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60"
-          }`}
-        >
-          <ShieldCheck className="h-4 w-4 text-amber-300" />
-          <span>Verify Unique Offer ID</span>
-          <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-zinc-800 text-amber-300 font-bold border border-zinc-700">
-            Live
-          </span>
-        </button>
-
-        {/* TAB 2: CLAIMS HISTORY */}
+        {/* TAB 1: CLAIMS HISTORY */}
         <button
           onClick={() => setActiveSubTab("claims")}
           className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
@@ -530,291 +361,7 @@ export function AdminRewardsManagement({
       )}
 
       {/* ========================================================================= */}
-      {/* 1. VERIFY OFFER ID WORKBENCH */}
-      {/* ========================================================================= */}
-      {activeSubTab === "verify" && (
-        <div className="space-y-5 animate-in fade-in duration-200">
-          {/* SEARCH & VERIFICATION INPUT CARD */}
-          <div className="p-5 rounded-3xl bg-zinc-900/90 border border-zinc-800 shadow-2xl relative overflow-hidden">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-              <div>
-                <h3 className="text-base font-extrabold text-white flex items-center gap-2">
-                  <ShieldCheck className="h-5 w-5 text-amber-400" />
-                  <span>Verify Offer by Unique ID</span>
-                </h3>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Enter customer&apos;s unique Offer ID (e.g. <code>BZ-LOREAL-5501</code> or <code>BZ-SPIN-1234</code>) to check authenticity, event terms, and won items.
-                </p>
-              </div>
-
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-bold shrink-0">
-                <Clock className="h-3.5 w-3.5 text-amber-400" />
-                <span>Event: {brandConfig?.eventDate || "Saturday, December 5, 2026"}</span>
-              </div>
-            </div>
-
-            {/* INPUT FIELD + VERIFY BUTTON */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-              <div className="relative flex-1">
-                <Search className="absolute left-3.5 top-3 h-4 w-4 text-zinc-500" />
-                <input
-                  type="text"
-                  value={inputOfferId}
-                  onChange={(e) => setInputOfferId(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      handleVerifyOffer();
-                    }
-                  }}
-                  placeholder="Enter Unique Offer ID (e.g. BZ-LOREAL-5501)..."
-                  className="w-full pl-10 pr-24 py-2.5 rounded-2xl bg-zinc-950 border border-zinc-700 text-sm font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-amber-400 transition-colors uppercase tracking-wider"
-                  autoFocus
-                />
-                <button
-                  onClick={handlePasteOfferId}
-                  className="absolute right-2 top-2 px-2.5 py-1 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-[11px] font-bold text-zinc-300 transition-colors flex items-center gap-1 cursor-pointer"
-                  title="Paste from Clipboard"
-                >
-                  <ClipboardPaste className="h-3 w-3" />
-                  <span>Paste</span>
-                </button>
-              </div>
-
-              <Button
-                variant="accent"
-                onClick={() => handleVerifyOffer()}
-                disabled={isVerifying || !inputOfferId.trim()}
-                className="py-2.5 px-6 rounded-2xl font-black text-xs sm:text-sm bg-gradient-to-r from-amber-500 to-pink-600 hover:brightness-110 text-white shadow-lg shadow-amber-500/20 shrink-0 gap-2 cursor-pointer"
-              >
-                {isVerifying ? (
-                  <>
-                    <RotateCcw className="h-4 w-4 animate-spin" />
-                    <span>Verifying...</span>
-                  </>
-                ) : (
-                  <>
-                    <ShieldCheck className="h-4 w-4" />
-                    <span>Verify Offer</span>
-                  </>
-                )}
-              </Button>
-            </div>
-
-            {/* QUICK SUGGESTIONS FROM RECENT CLAIMS */}
-            {claimLogs.length > 0 && (
-              <div className="mt-3 flex items-center gap-2 overflow-x-auto no-scrollbar pt-1">
-                <span className="text-[10px] uppercase font-mono text-zinc-500 font-bold shrink-0">
-                  Quick Check:
-                </span>
-                {claimLogs.slice(0, 5).map((log) => (
-                  <button
-                    key={log.id}
-                    onClick={() => {
-                      setInputOfferId(log.claimCode);
-                      handleVerifyOffer(log.claimCode);
-                    }}
-                    className="px-2.5 py-1 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-mono font-bold text-amber-300 transition-colors shrink-0 cursor-pointer"
-                  >
-                    {log.claimCode}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* ========================================================================= */}
-          {/* VERIFICATION RESULT PANEL */}
-          {/* ========================================================================= */}
-          {verificationResult && verificationResult.attempted && (
-            <div className="animate-in fade-in zoom-in-95 duration-200">
-              {verificationResult.isValid && verificationResult.offerDetails ? (
-                /* VALID OFFER CARD */
-                <div className="p-6 rounded-3xl bg-zinc-900/90 border-2 border-emerald-500/50 shadow-[0_0_35px_rgba(16,185,129,0.2)] text-left relative overflow-hidden space-y-4">
-                  {/* TOP BANNER */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800 pb-4">
-                    <div className="flex items-center gap-3">
-                      <div className="h-12 w-12 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 flex items-center justify-center shrink-0 shadow-lg">
-                        <CheckCircle2 className="h-7 w-7" />
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h4 className="text-lg font-black text-white">Offer Valid &amp; Verified</h4>
-                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-black uppercase tracking-wider">
-                            Authentic Voucher
-                          </span>
-                        </div>
-                        <p className="text-xs text-zinc-400 mt-0.5">
-                          Verified against salon records • Single-use voucher eligible for redemption.
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => setSelectedVoucherForModal(verificationResult.offerDetails)}
-                        className="py-2 px-3.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-md shadow-purple-600/30 transition-all cursor-pointer flex items-center gap-1.5"
-                      >
-                        <FileDown className="h-3.5 w-3.5" />
-                        <span>View / Print Voucher Card</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* WON PRIZE SHOWCASE */}
-                  <div className="p-4 rounded-2xl bg-gradient-to-r from-amber-500/15 via-purple-500/15 to-pink-500/15 border border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <div className="h-12 w-12 rounded-2xl bg-amber-500/20 border border-amber-500/40 text-amber-400 flex items-center justify-center shrink-0">
-                        <Gift className="h-6 w-6" />
-                      </div>
-                      <div>
-                        <div className="text-[10px] uppercase font-mono tracking-widest text-amber-300 font-black">
-                          Won Reward
-                        </div>
-                        <div className="text-xl font-black text-white uppercase tracking-tight">
-                          {removeProductQuantity(verificationResult.offerDetails.wonItem)}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="text-left sm:text-right">
-                      <div className="text-[10px] uppercase font-mono text-zinc-500 font-bold">
-                        Unique Offer ID
-                      </div>
-                      <div className="text-base font-mono font-black text-amber-400 flex items-center gap-1.5 sm:justify-end">
-                        <span>{verificationResult.offerDetails.offerToken}</span>
-                        <button
-                          onClick={() => handleCopyOfferId(verificationResult.offerDetails!.offerToken)}
-                          className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
-                          title="Copy ID"
-                        >
-                          {copiedId ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* DETAILS GRID */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    {/* CUSTOMER */}
-                    <div className="bg-zinc-950/80 p-3.5 rounded-2xl border border-zinc-800">
-                      <div className="flex items-center gap-1.5 text-[10px] uppercase font-mono text-zinc-500 font-bold mb-1">
-                        <User className="h-3.5 w-3.5 text-zinc-400" />
-                        <span>Customer Name</span>
-                      </div>
-                      <div className="text-sm font-extrabold text-white truncate">
-                        {verificationResult.offerDetails.customerName}
-                      </div>
-                      <div className="text-xs text-zinc-400 font-mono mt-0.5 flex items-center gap-1">
-                        <Phone className="h-3 w-3 text-zinc-500" />
-                        <span>{verificationResult.offerDetails.phoneNumber}</span>
-                      </div>
-                    </div>
-
-                    {/* EVENT DATE & VENUE */}
-                    <div className="bg-zinc-950/80 p-3.5 rounded-2xl border border-zinc-800">
-                      <div className="flex items-center gap-1.5 text-[10px] uppercase font-mono text-zinc-500 font-bold mb-1">
-                        <Calendar className="h-3.5 w-3.5 text-amber-400" />
-                        <span>Event Date &amp; Venue</span>
-                      </div>
-                      <div className="text-sm font-extrabold text-amber-400">
-                        {verificationResult.offerDetails.eventDate?.includes("November 28") ||
-                        verificationResult.offerDetails.eventDate?.includes("31st October") ||
-                        verificationResult.offerDetails.eventDate?.includes("October 31")
-                          ? brandConfig?.eventDate || "Saturday, December 5, 2026"
-                          : verificationResult.offerDetails.eventDate || brandConfig?.eventDate || "Saturday, December 5, 2026"}
-                      </div>
-                      <div className="text-xs text-zinc-400 truncate mt-0.5 flex items-center gap-1">
-                        <MapPin className="h-3 w-3 text-zinc-500" />
-                        <span>{verificationResult.offerDetails.venue}</span>
-                      </div>
-                    </div>
-
-                    {/* ISSUE TIMESTAMP */}
-                    <div className="bg-zinc-950/80 p-3.5 rounded-2xl border border-zinc-800">
-                      <div className="flex items-center gap-1.5 text-[10px] uppercase font-mono text-zinc-500 font-bold mb-1">
-                        <Clock className="h-3.5 w-3.5 text-purple-400" />
-                        <span>Issued On</span>
-                      </div>
-                      <div className="text-xs font-mono font-bold text-zinc-300">
-                        {new Date(verificationResult.offerDetails.createdAt).toLocaleString("en-IN", {
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                          hour12: true,
-                        })}
-                      </div>
-                      <div className="text-[10px] font-mono text-emerald-400 mt-1">
-                        Status: Single-Use Claimed
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* MANDATORY TERMS & CONDITIONS BANNER */}
-                  <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/40 text-amber-200 text-xs font-bold leading-relaxed flex items-start gap-2">
-                    <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-                    <div>
-                      <span className="uppercase text-[9px] font-mono text-amber-400 block font-black">
-                        Mandatory Campaign Terms:
-                      </span>
-                      {LOREAL_EVENT_TERMS}
-                    </div>
-                  </div>
-
-                  {/* ACTION BUTTONS */}
-                  <div className="pt-2 flex flex-col sm:flex-row items-center gap-2 border-t border-zinc-800">
-                    <button
-                      onClick={() => handleApplyToPOS(verificationResult.offerDetails!)}
-                      className="w-full sm:w-auto flex-1 py-2.5 px-4 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-md shadow-purple-600/30 transition-all cursor-pointer flex items-center justify-center gap-1.5"
-                    >
-                      <ShoppingBag className="h-4 w-4" />
-                      <span>Apply to Current POS Cart (₹0 / Discount)</span>
-                    </button>
-
-                    <button
-                      onClick={() => handleSendWhatsAppConfirmation(verificationResult.offerDetails!)}
-                      className="w-full sm:w-auto py-2.5 px-4 rounded-xl bg-[#25D366] hover:bg-[#20ba59] text-zinc-950 font-black text-xs shadow-md shadow-[#25D366]/20 transition-all cursor-pointer flex items-center justify-center gap-1.5"
-                    >
-                      <MessageCircle className="h-4 w-4 fill-zinc-950" />
-                      <span>Send WhatsApp Confirmation</span>
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                /* INVALID OFFER CARD */
-                <div className="p-6 rounded-3xl bg-rose-950/30 border-2 border-rose-500/50 shadow-2xl text-left space-y-3">
-                  <div className="flex items-center gap-3">
-                    <div className="h-12 w-12 rounded-2xl bg-rose-500/20 border border-rose-500/40 text-rose-400 flex items-center justify-center shrink-0">
-                      <ShieldAlert className="h-6 w-6" />
-                    </div>
-                    <div>
-                      <h4 className="text-base font-black text-rose-300">
-                        Invalid or Unrecognized Offer ID
-                      </h4>
-                      <p className="text-xs text-rose-200/80">
-                        {verificationResult.error || "No offer found in database with this unique ID."}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-black/40 border border-rose-500/30 text-xs text-zinc-300 space-y-1">
-                    <p className="font-bold text-white">Recommended Front Desk Actions:</p>
-                    <ul className="list-disc list-inside text-zinc-400 text-[11px] space-y-0.5">
-                      <li>Verify customer did not misspell the Offer ID (check uppercase / lowercase).</li>
-                      <li>Check if customer played on the live wheel and completed the claim submission.</li>
-                      <li>Search by customer phone number in the Claim History tab below.</li>
-                    </ul>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* 2. LUCKY WHEEL POOL STOCKS INVENTORY */}
+      {/* 1. LUCKY WHEEL POOL STOCKS INVENTORY */}
       {/* ========================================================================= */}
       {activeSubTab === "pool" && (
         <div className="space-y-4 animate-in fade-in duration-200">
@@ -975,17 +522,7 @@ export function AdminRewardsManagement({
                           </td>
                           <td className="p-3 text-right">
                             <div className="flex items-center justify-end gap-1.5">
-                              <button
-                                onClick={() => {
-                                  setActiveSubTab("verify");
-                                  setInputOfferId(claim.claimCode);
-                                  handleVerifyOffer(claim.claimCode);
-                                }}
-                                className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 hover:text-white text-[11px] font-bold transition-colors cursor-pointer"
-                              >
-                                Verify Details
-                              </button>
-
+                              {!isAdmin && <span className="text-[11px] text-zinc-600">—</span>}
                               {isAdmin && (
                                 <button
                                   onClick={() => {
@@ -1079,30 +616,6 @@ export function AdminRewardsManagement({
             </div>
           )}
         </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* VOUCHER CARD PREVIEW / PRINT MODAL */}
-      {/* ========================================================================= */}
-      {selectedVoucherForModal && (
-        <OfferVoucherCard
-          showModalWrapper={true}
-          onClose={() => setSelectedVoucherForModal(null)}
-          customerName={selectedVoucherForModal.customerName}
-          customerPhone={selectedVoucherForModal.phoneNumber}
-          wonItem={selectedVoucherForModal.wonItem}
-          offerId={selectedVoucherForModal.offerToken}
-          eventDate={
-            selectedVoucherForModal.eventDate?.includes("31st October") ||
-            selectedVoucherForModal.eventDate?.includes("November 28")
-              ? brandConfig?.eventDate || "Saturday, December 5, 2026"
-              : selectedVoucherForModal.eventDate || brandConfig?.eventDate || "Saturday, December 5, 2026"
-          }
-          disclaimerTerms={brandConfig?.disclaimerTerms}
-          eventTime="10:00 AM – 9:00 PM"
-          salonName="Belezia Salon"
-          salonAddress="Laxmi Nagar, Delhi"
-        />
       )}
 
       {/* ========================================================================= */}
