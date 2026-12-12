@@ -203,21 +203,88 @@ export function getWeekDayWiseSales(
   };
 }
 
+export const MONTH_OPTIONS = [
+  { value: 0, label: "January", short: "Jan" },
+  { value: 1, label: "February", short: "Feb" },
+  { value: 2, label: "March", short: "Mar" },
+  { value: 3, label: "April", short: "Apr" },
+  { value: 4, label: "May", short: "May" },
+  { value: 5, label: "June", short: "Jun" },
+  { value: 6, label: "July", short: "Jul" },
+  { value: 7, label: "August", short: "Aug" },
+  { value: 8, label: "September", short: "Sep" },
+  { value: 9, label: "October", short: "Oct" },
+  { value: 10, label: "November", short: "Nov" },
+  { value: 11, label: "December", short: "Dec" },
+] as const;
+
+export function getAvailableAnalyticsYears(referenceDate: Date = new Date()): number[] {
+  const currentYear = referenceDate.getFullYear();
+  const startYear = Math.min(2024, currentYear);
+  const years: number[] = [];
+  for (let y = currentYear; y >= startYear; y--) {
+    years.push(y);
+  }
+  return years;
+}
+
+export function formatMonthKey(year: number, monthIndex: number): string {
+  return `${year}-${String(monthIndex + 1).padStart(2, "0")}`;
+}
+
+export function parseMonthKey(monthKey: string, fallback: Date = new Date()): { year: number; month: number } {
+  const match = /^(\d{4})-(\d{2})$/.exec((monthKey || "").trim());
+  if (!match) {
+    return { year: fallback.getFullYear(), month: fallback.getMonth() };
+  }
+  const year = Number(match[1]);
+  const month = Math.min(11, Math.max(0, Number(match[2]) - 1));
+  return { year, month };
+}
+
+export function getMonthKeyBounds(monthKey: string): {
+  year: number;
+  month: number;
+  label: string;
+  shortLabel: string;
+  startMs: number;
+  endMs: number;
+  startIso: string;
+  endIso: string;
+} {
+  const { year, month } = parseMonthKey(monthKey);
+  const start = new Date(year, month, 1, 0, 0, 0, 0);
+  const end = new Date(year, month + 1, 0, 23, 59, 59, 999);
+  const monthInfo = MONTH_OPTIONS[month];
+  return {
+    year,
+    month,
+    label: `${monthInfo.label} ${year}`,
+    shortLabel: `${monthInfo.short} ${year}`,
+    startMs: start.getTime(),
+    endMs: end.getTime(),
+    startIso: start.toISOString(),
+    endIso: end.toISOString(),
+  };
+}
+
 /**
- * Aggregates day-wise sales for the current calendar month (Day 1 to Last Day)
+ * Aggregates day-wise sales for a calendar month (Day 1 to Last Day)
  */
 export function getMonthDayWiseSales(
   invoices: Invoice[],
   referenceDate: Date = new Date(),
-  saleScope: SalesBreakdownScope = "all"
+  saleScope: SalesBreakdownScope = "all",
+  currentDate: Date = referenceDate
 ): PeriodicSalesSummary {
   const validInvoices = getValidInvoices(invoices);
-  const now = new Date(referenceDate);
-  const year = now.getFullYear();
-  const month = now.getMonth();
+  const target = new Date(referenceDate);
+  const actualNow = new Date(currentDate);
+  const year = target.getFullYear();
+  const month = target.getMonth();
 
   const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const monthName = now.toLocaleString("en-IN", { month: "long" });
+  const monthName = target.toLocaleString("en-IN", { month: "long" });
 
   const dataPoints: SalesDataPoint[] = [];
 
@@ -227,11 +294,13 @@ export function getMonthDayWiseSales(
     const dayEnd = new Date(year, month, day, 23, 59, 59, 999).getTime();
 
     const isToday =
-      dayDate.getFullYear() === now.getFullYear() &&
-      dayDate.getMonth() === now.getMonth() &&
-      dayDate.getDate() === now.getDate();
+      dayDate.getFullYear() === actualNow.getFullYear() &&
+      dayDate.getMonth() === actualNow.getMonth() &&
+      dayDate.getDate() === actualNow.getDate();
 
-    const isFuture = dayStart > new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime();
+    const isFuture =
+      dayStart >
+      new Date(actualNow.getFullYear(), actualNow.getMonth(), actualNow.getDate(), 23, 59, 59, 999).getTime();
 
     const dayInvoices = validInvoices.filter((inv) => {
       const t = new Date(inv.created_at).getTime();
@@ -324,17 +393,27 @@ export function getMonthDayWiseSales(
   const totalProductSales = dataPoints.reduce((s, p) => s + p.productSales, 0);
   const totalProductUnits = dataPoints.reduce((s, p) => s + p.productUnits, 0);
   const activeDays = dataPoints.filter((p) => p.totalSales > 0);
-  const elapsedDays = Math.min(now.getDate(), daysInMonth);
+  const isCurrentTargetMonth =
+    year === actualNow.getFullYear() && month === actualNow.getMonth();
+  const isFutureTargetMonth =
+    year > actualNow.getFullYear() ||
+    (year === actualNow.getFullYear() && month > actualNow.getMonth());
+  const elapsedDays = isFutureTargetMonth
+    ? 1
+    : isCurrentTargetMonth
+    ? Math.min(actualNow.getDate(), daysInMonth)
+    : daysInMonth;
   const averageSales = Math.round(totalSales / (elapsedDays || 1));
 
   const peakPoint = [...dataPoints].sort((a, b) => b.totalSales - a.totalSales)[0] || null;
   const lowestActivePoint = activeDays.length > 0 ? [...activeDays].sort((a, b) => a.totalSales - b.totalSales)[0] : null;
 
   const isProduct = saleScope === "product";
+  const titlePrefix = isCurrentTargetMonth ? "This Month's" : `${monthName} ${year}`;
 
   return {
     periodType: "month",
-    periodTitle: isProduct ? "This Month's Retail Product Sales" : "This Month's Daily Sales",
+    periodTitle: isProduct ? `${titlePrefix} Retail Product Sales` : `${titlePrefix} Daily Sales`,
     dateRangeLabel: `${monthName} ${year} (1 – ${daysInMonth})`,
     totalSales,
     totalInvoices,

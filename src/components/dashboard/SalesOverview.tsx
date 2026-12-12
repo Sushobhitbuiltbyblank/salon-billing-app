@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef, useEffect } from "react";
 import { useApp } from "@/context/AppContext";
+import { Expense, Invoice } from "@/types";
 import {
   TrendingUp,
   Receipt,
@@ -17,32 +18,174 @@ import {
   Layers,
   ShoppingBag,
   Package,
+  Loader2,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
 import {
   getInvoiceRealizationFactor,
   calculateInvoiceProductSaleTotal,
 } from "@/lib/calculations";
-import { SalesBreakdownScope } from "@/lib/salesAnalytics";
+import {
+  SalesBreakdownScope,
+  MONTH_OPTIONS,
+  getAvailableAnalyticsYears,
+  formatMonthKey,
+  parseMonthKey,
+  getMonthKeyBounds,
+} from "@/lib/salesAnalytics";
 import { Card } from "@/components/ui/card";
 import { SalesBreakdownView } from "./SalesBreakdownView";
 
+function parseLocalDateStartMs(dateStr: string): number {
+  if (!dateStr) return 0;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return new Date(`${dateStr}T00:00:00`).getTime();
+  }
+  return new Date(dateStr).getTime();
+}
+
 export function SalesOverview({ onOpenAnalytics }: { onOpenAnalytics?: () => void } = {}) {
-  const { invoices, expenses, settings, staff, catalog, setActiveTab, loadInvoicesForDateRange } = useApp();
-  const [timeframe, setTimeframe] = useState<"today" | "week" | "month" | "all">("today");
+  const {
+    invoices,
+    expenses,
+    settings,
+    staff,
+    catalog,
+    setActiveTab,
+    loadInvoicesForDateRange,
+    fetchAnalyticsData,
+    quarterWindowStartIso,
+  } = useApp();
+  const [timeframe, setTimeframe] = useState<"today" | "week" | "month" | "select_month" | "all">("today");
+  const [selectedMonthKey, setSelectedMonthKey] = useState<string>(() => {
+    const now = new Date();
+    return formatMonthKey(now.getFullYear(), now.getMonth());
+  });
   const [breakdownScope, setBreakdownScope] = useState<SalesBreakdownScope>("all");
   const [topItemsTab, setTopItemsTab] = useState<"services" | "products">("services");
 
-  // Automatically guarantee complete month data when viewing monthly KPIs
-  React.useEffect(() => {
-    if (!loadInvoicesForDateRange) return;
-    const now = new Date();
-    if (timeframe === "month") {
-      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0).toISOString();
-      const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999).toISOString();
-      loadInvoicesForDateRange(startOfMonth, endOfMonth);
+  const [remoteDataset, setRemoteDataset] = useState<{
+    key: string;
+    invoices: Invoice[];
+    expenses: Expense[];
+  } | null>(null);
+  const [isLoadingRemote, setIsLoadingRemote] = useState<boolean>(false);
+  const remoteCacheRef = useRef<Map<string, { invoices: Invoice[]; expenses: Expense[] }>>(new Map());
+  const requestSeqRef = useRef<number>(0);
+
+  const availableYears = useMemo(() => getAvailableAnalyticsYears(), []);
+  const { year: selectedYear, month: selectedMonthIndex } = useMemo(
+    () => parseMonthKey(selectedMonthKey),
+    [selectedMonthKey]
+  );
+  const selectedMonthBounds = useMemo(() => getMonthKeyBounds(selectedMonthKey), [selectedMonthKey]);
+  const quarterWindowStartMs = useMemo(
+    () => new Date(quarterWindowStartIso).getTime(),
+    [quarterWindowStartIso]
+  );
+
+  // Fetch historical month or all-time data on demand when outside the cached 1-quarter window
+  useEffect(() => {
+    const needsAll = timeframe === "all";
+    const needsMonth =
+      timeframe === "select_month" && selectedMonthBounds.startMs < quarterWindowStartMs;
+
+    if (!needsAll && !needsMonth) {
+      if (timeframe === "month" && loadInvoicesForDateRange) {
+        const now = new Date();
+        const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0).toISOString();
+        const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999).toISOString();
+        loadInvoicesForDateRange(startOfMonth, endOfMonth);
+      }
+      return;
     }
-  }, [timeframe, loadInvoicesForDateRange]);
+
+    const cacheKey = needsAll ? "all" : `month:${selectedMonthKey}`;
+    const cached = remoteCacheRef.current.get("all") || remoteCacheRef.current.get(cacheKey);
+    if (cached) {
+      setRemoteDataset({ key: cacheKey, ...cached });
+      return;
+    }
+
+    const seq = ++requestSeqRef.current;
+    setIsLoadingRemote(true);
+
+    fetchAnalyticsData(
+      needsAll
+        ? undefined
+        : { startDate: selectedMonthBounds.startIso, endDate: selectedMonthBounds.endIso }
+    )
+      .then((res) => {
+        if (seq !== requestSeqRef.current) return;
+        remoteCacheRef.current.set(cacheKey, res);
+        setRemoteDataset({ key: cacheKey, ...res });
+      })
+      .catch((err) => {
+        console.warn("SalesOverview on-demand fetch error:", err);
+      })
+      .finally(() => {
+        if (seq === requestSeqRef.current) {
+          setIsLoadingRemote(false);
+        }
+      });
+  }, [
+    timeframe,
+    selectedMonthKey,
+    selectedMonthBounds.startMs,
+    selectedMonthBounds.startIso,
+    selectedMonthBounds.endIso,
+    quarterWindowStartMs,
+    fetchAnalyticsData,
+    loadInvoicesForDateRange,
+  ]);
+
+  // Combine pre-quarter on-demand records with live 1-quarter AppContext records
+  const { activeInvoices, activeExpenses } = useMemo(() => {
+    const usingRemote =
+      (timeframe === "all" ||
+        (timeframe === "select_month" && selectedMonthBounds.startMs < quarterWindowStartMs)) &&
+      remoteDataset;
+
+    if (!usingRemote || !remoteDataset) {
+      return { activeInvoices: invoices, activeExpenses: expenses };
+    }
+
+    const invMap = new Map<string, Invoice>();
+    remoteDataset.invoices.forEach((inv) => {
+      const invMs = inv.created_at ? new Date(inv.created_at).getTime() : 0;
+      if (invMs < quarterWindowStartMs) {
+        const key = inv.id || inv.invoice_number;
+        if (key) invMap.set(key, inv);
+      }
+    });
+    invoices.forEach((inv) => {
+      const key = inv.id || inv.invoice_number;
+      if (key) invMap.set(key, inv);
+    });
+
+    const expMap = new Map<string, Expense>();
+    remoteDataset.expenses.forEach((exp) => {
+      const expMs = parseLocalDateStartMs(exp.expense_date);
+      if (expMs < quarterWindowStartMs) {
+        expMap.set(exp.id, exp);
+      }
+    });
+    expenses.forEach((exp) => {
+      expMap.set(exp.id, exp);
+    });
+
+    return {
+      activeInvoices: Array.from(invMap.values()),
+      activeExpenses: Array.from(expMap.values()),
+    };
+  }, [
+    timeframe,
+    selectedMonthBounds.startMs,
+    quarterWindowStartMs,
+    remoteDataset,
+    invoices,
+    expenses,
+  ]);
 
   // Filter invoices and expenses by timeframe
   const { filteredInvoices, filteredExpenses } = useMemo(() => {
@@ -51,25 +194,29 @@ export function SalesOverview({ onOpenAnalytics }: { onOpenAnalytics?: () => voi
     const startOfWeek = new Date(now.getTime() - 7 * 86400000).getTime();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
 
-    const fInvoices = invoices.filter((inv) => {
+    const matchesRange = (timeMs: number) => {
+      if (timeframe === "today") return timeMs >= startOfToday;
+      if (timeframe === "week") return timeMs >= startOfWeek;
+      if (timeframe === "month") return timeMs >= startOfMonth;
+      if (timeframe === "select_month") {
+        return timeMs >= selectedMonthBounds.startMs && timeMs <= selectedMonthBounds.endMs;
+      }
+      return true;
+    };
+
+    const fInvoices = activeInvoices.filter((inv) => {
       if (inv.status === "void") return false;
       const invTime = new Date(inv.created_at).getTime();
-      if (timeframe === "today") return invTime >= startOfToday;
-      if (timeframe === "week") return invTime >= startOfWeek;
-      if (timeframe === "month") return invTime >= startOfMonth;
-      return true;
+      return matchesRange(invTime);
     });
 
-    const fExpenses = expenses.filter((exp) => {
-      const expTime = new Date(exp.expense_date).getTime();
-      if (timeframe === "today") return expTime >= startOfToday;
-      if (timeframe === "week") return expTime >= startOfWeek;
-      if (timeframe === "month") return expTime >= startOfMonth;
-      return true;
+    const fExpenses = activeExpenses.filter((exp) => {
+      const expTime = parseLocalDateStartMs(exp.expense_date);
+      return matchesRange(expTime);
     });
 
     return { filteredInvoices: fInvoices, filteredExpenses: fExpenses };
-  }, [invoices, expenses, timeframe]);
+  }, [activeInvoices, activeExpenses, timeframe, selectedMonthBounds.startMs, selectedMonthBounds.endMs]);
 
   // Compute KPIs
   const grossSales = filteredInvoices.reduce((sum, inv) => sum + inv.grand_total, 0);
@@ -172,7 +319,12 @@ export function SalesOverview({ onOpenAnalytics }: { onOpenAnalytics?: () => voi
         <div>
           <h2 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
             <TrendingUp className="h-5 w-5 text-purple-400" />
-            <span>Today's Daily Register & Shift Dashboard</span>
+            <span>
+              {timeframe === "select_month"
+                ? `${selectedMonthBounds.label} Sales & Shift Dashboard`
+                : "Today's Daily Register & Shift Dashboard"}
+            </span>
+            {isLoadingRemote && <Loader2 className="h-4 w-4 animate-spin text-purple-400" />}
           </h2>
           <p className="text-xs text-zinc-400">
             Real-time daily collections, retail products sold, settled tickets, and cash drawer.
@@ -181,11 +333,12 @@ export function SalesOverview({ onOpenAnalytics }: { onOpenAnalytics?: () => voi
 
         {/* TIMEFRAME SELECTOR */}
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex items-center bg-zinc-900/90 p-1 rounded-xl border border-zinc-800">
+          <div className="flex items-center bg-zinc-900/90 p-1 rounded-xl border border-zinc-800 flex-wrap">
             {[
               { id: "today", label: "Today" },
               { id: "week", label: "This Week" },
               { id: "month", label: "This Month" },
+              { id: "select_month", label: "Select Month" },
               { id: "all", label: "All Time" },
             ].map((tab) => (
               <button
@@ -201,6 +354,36 @@ export function SalesOverview({ onOpenAnalytics }: { onOpenAnalytics?: () => voi
               </button>
             ))}
           </div>
+
+          {timeframe === "select_month" && (
+            <div className="flex items-center gap-1.5 bg-zinc-900 px-2.5 py-1 rounded-xl border border-purple-500/40 h-9">
+              <Calendar className="h-3.5 w-3.5 text-purple-400" />
+              <select
+                aria-label="Select month"
+                value={selectedMonthIndex}
+                onChange={(e) => setSelectedMonthKey(formatMonthKey(selectedYear, Number(e.target.value)))}
+                className="bg-transparent text-xs text-white font-bold focus:outline-none cursor-pointer"
+              >
+                {MONTH_OPTIONS.map((m) => (
+                  <option key={m.value} value={m.value} className="bg-zinc-950">
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Select year"
+                value={selectedYear}
+                onChange={(e) => setSelectedMonthKey(formatMonthKey(Number(e.target.value), selectedMonthIndex))}
+                className="bg-transparent text-xs text-purple-300 font-bold font-mono focus:outline-none cursor-pointer"
+              >
+                {availableYears.map((y) => (
+                  <option key={y} value={y} className="bg-zinc-950">
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <button
             type="button"
@@ -466,6 +649,12 @@ export function SalesOverview({ onOpenAnalytics }: { onOpenAnalytics?: () => voi
       <SalesBreakdownView
         activeScope={breakdownScope}
         onScopeChange={setBreakdownScope}
+        selectedMonthKey={timeframe === "select_month" ? selectedMonthKey : undefined}
+        onSelectedMonthKeyChange={(key) => {
+          setSelectedMonthKey(key);
+          setTimeframe("select_month");
+        }}
+        externalInvoices={activeInvoices}
       />
     </div>
   );

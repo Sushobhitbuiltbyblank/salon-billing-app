@@ -9,6 +9,13 @@ import { Badge } from "@/components/ui/badge";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { CustomerVisitFilter, normalizePhoneNumber, unifyCustomerList } from "@/lib/customerUtils";
 import {
+  formatMonthKey,
+  getAvailableAnalyticsYears,
+  getMonthKeyBounds,
+  MONTH_OPTIONS,
+  parseMonthKey,
+} from "@/lib/salesAnalytics";
+import {
   buildCustomerClientLookup,
   calculateGenderSalesDistribution,
   calculateInvoiceProductSaleTotal,
@@ -49,6 +56,7 @@ type AnalyticsTimeframe =
   | "quarter"
   | "month"
   | "last_month"
+  | "select_month"
   | "30days"
   | "7days"
   | "today"
@@ -87,6 +95,10 @@ export function AdminAnalyticsDashboard() {
 
   const [timeframe, setTimeframe] = useState<AnalyticsTimeframe>("quarter");
 
+  const [selectedMonthKey, setSelectedMonthKey] = useState<string>(() => {
+    const now = new Date();
+    return formatMonthKey(now.getFullYear(), now.getMonth());
+  });
   const [customStartDate, setCustomStartDate] = useState<string>("");
   const [customEndDate, setCustomEndDate] = useState<string>("");
   const [genderFilter, setGenderFilter] = useState<"all" | GenderBucket>("all");
@@ -109,6 +121,13 @@ export function AdminAnalyticsDashboard() {
     [quarterWindowStartIso]
   );
 
+  const availableYears = useMemo(() => getAvailableAnalyticsYears(), []);
+  const { year: selectedYear, month: selectedMonthIndex } = useMemo(
+    () => parseMonthKey(selectedMonthKey),
+    [selectedMonthKey]
+  );
+  const selectedMonthBounds = useMemo(() => getMonthKeyBounds(selectedMonthKey), [selectedMonthKey]);
+
   // Determine whether the active timeframe requires fetching older records beyond the cached 1-quarter window
   const remoteRequestSpec = useMemo<{
     needsRemote: boolean;
@@ -119,6 +138,17 @@ export function AdminAnalyticsDashboard() {
     const now = new Date();
     if (timeframe === "all") {
       return { needsRemote: true, cacheKey: "all" };
+    }
+    if (timeframe === "select_month") {
+      if (selectedMonthBounds.startMs < quarterWindowStartMs) {
+        return {
+          needsRemote: true,
+          cacheKey: `month:${selectedMonthKey}`,
+          startDate: selectedMonthBounds.startIso,
+          endDate: selectedMonthBounds.endIso,
+        };
+      }
+      return { needsRemote: false, cacheKey: "quarter" };
     }
     if (timeframe === "year") {
       const startOfYear = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
@@ -147,7 +177,16 @@ export function AdminAnalyticsDashboard() {
       }
     }
     return { needsRemote: false, cacheKey: "quarter" };
-  }, [timeframe, customStartDate, customEndDate, quarterWindowStartMs]);
+  }, [
+    timeframe,
+    selectedMonthKey,
+    selectedMonthBounds.startMs,
+    selectedMonthBounds.startIso,
+    selectedMonthBounds.endIso,
+    customStartDate,
+    customEndDate,
+    quarterWindowStartMs,
+  ]);
 
   const loadRemoteRange = useCallback(
     async (forceRefresh = false) => {
@@ -274,6 +313,9 @@ export function AdminAnalyticsDashboard() {
       if (timeframe === "30days") return timestampMs >= startOf30Days;
       if (timeframe === "month") return timestampMs >= startOfMonth;
       if (timeframe === "last_month") return timestampMs >= startOfLastMonth && timestampMs <= endOfLastMonth;
+      if (timeframe === "select_month") {
+        return timestampMs >= selectedMonthBounds.startMs && timestampMs <= selectedMonthBounds.endMs;
+      }
       if (timeframe === "quarter") return timestampMs >= startOfQuarter;
       if (timeframe === "year") return timestampMs >= startOfYear;
       if (timeframe === "custom") {
@@ -310,6 +352,8 @@ export function AdminAnalyticsDashboard() {
     activeInvoices,
     activeExpenses,
     timeframe,
+    selectedMonthBounds.startMs,
+    selectedMonthBounds.endMs,
     customStartDate,
     customEndDate,
     genderFilter,
@@ -591,11 +635,20 @@ export function AdminAnalyticsDashboard() {
     return Array.from(staffMap.values()).sort((a, b) => b.totalRev - a.totalRev);
   }, [filteredInvoices, staff]);
 
+  const timeframeLabel =
+    timeframe === "all"
+      ? "All Time (On Demand)"
+      : timeframe === "quarter"
+      ? "This Quarter (1Q)"
+      : timeframe === "select_month"
+      ? selectedMonthBounds.label
+      : timeframe.toUpperCase();
+
   // EXPORT MASTER ANALYTICS CSV
   const handleExportCSV = () => {
     const rows = [
       ["METRIC", "VALUE"],
-      ["Timeframe", timeframe.toUpperCase()],
+      ["Timeframe", timeframeLabel],
       ["Gross Sales", kpis.grossSales],
       ["Total Invoices Settled", kpis.invoiceCount],
       ["Unique Clients Served", kpis.uniqueClients],
@@ -651,7 +704,10 @@ export function AdminAnalyticsDashboard() {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `Belezia_Master_Analytics_${timeframe}_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute(
+      "download",
+      `Belezia_Master_Analytics_${timeframe === "select_month" ? selectedMonthKey : timeframe}_${new Date().toISOString().slice(0, 10)}.csv`
+    );
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -671,11 +727,7 @@ export function AdminAnalyticsDashboard() {
             <h2 className="text-lg sm:text-xl font-black text-white tracking-tight flex items-center gap-2 flex-wrap">
               <span>Executive Business Analytics</span>
               <Badge variant="purple" className="text-[10px] font-mono py-0 px-2 font-bold">
-                {timeframe === "all"
-                  ? "All Time (On Demand)"
-                  : timeframe === "quarter"
-                  ? "This Quarter (1Q)"
-                  : timeframe.toUpperCase()}
+                {timeframeLabel}
               </Badge>
               <span className="inline-flex items-center gap-1 text-[10px] font-medium text-zinc-400 bg-zinc-900 border border-zinc-800 px-2 py-0.5 rounded-full">
                 <Database className="h-3 w-3 text-emerald-400" />
@@ -738,6 +790,7 @@ export function AdminAnalyticsDashboard() {
             { id: "quarter", label: "This Quarter (1Q)" },
             { id: "month", label: "This Month" },
             { id: "last_month", label: "Last Month" },
+            { id: "select_month", label: "Select Month" },
             { id: "30days", label: "Past 30 Days" },
             { id: "7days", label: "Past 7 Days" },
             { id: "today", label: "Today Only" },
@@ -758,6 +811,37 @@ export function AdminAnalyticsDashboard() {
             </button>
           ))}
         </div>
+
+        {/* MONTH PICKER */}
+        {timeframe === "select_month" && (
+          <div className="flex items-center gap-1.5 pt-2 md:pt-0 border-t md:border-t-0 border-zinc-800 animate-in fade-in">
+            <Calendar className="h-3.5 w-3.5 text-purple-400" />
+            <select
+              aria-label="Analytics month"
+              value={selectedMonthIndex}
+              onChange={(e) => setSelectedMonthKey(formatMonthKey(selectedYear, Number(e.target.value)))}
+              className="h-8 px-2 text-xs bg-zinc-950 border border-zinc-800 rounded-lg text-white font-bold focus:outline-none cursor-pointer"
+            >
+              {MONTH_OPTIONS.map((m) => (
+                <option key={m.value} value={m.value} className="bg-zinc-950">
+                  {m.label}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Analytics year"
+              value={selectedYear}
+              onChange={(e) => setSelectedMonthKey(formatMonthKey(Number(e.target.value), selectedMonthIndex))}
+              className="h-8 px-2 text-xs bg-zinc-950 border border-zinc-800 rounded-lg text-purple-300 font-bold font-mono focus:outline-none cursor-pointer"
+            >
+              {availableYears.map((y) => (
+                <option key={y} value={y} className="bg-zinc-950">
+                  {y}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {/* CUSTOM DATE RANGE PICKER */}
         {timeframe === "custom" && (

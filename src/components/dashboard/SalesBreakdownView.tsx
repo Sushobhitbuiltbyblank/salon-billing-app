@@ -6,6 +6,7 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatCurrency } from "@/lib/utils";
+import { Invoice } from "@/types";
 import {
   getWeekDayWiseSales,
   getMonthDayWiseSales,
@@ -15,6 +16,11 @@ import {
   SalesBreakdownScope,
   applyServerSalesSummary,
   ServerDailySalesRow,
+  MONTH_OPTIONS,
+  getAvailableAnalyticsYears,
+  formatMonthKey,
+  parseMonthKey,
+  getMonthKeyBounds,
 } from "@/lib/salesAnalytics";
 import {
   Calendar,
@@ -46,6 +52,9 @@ interface SalesBreakdownViewProps {
   initialScope?: SalesBreakdownScope;
   activeScope?: SalesBreakdownScope;
   onScopeChange?: (scope: SalesBreakdownScope) => void;
+  selectedMonthKey?: string;
+  onSelectedMonthKeyChange?: (monthKey: string) => void;
+  externalInvoices?: Invoice[];
 }
 
 export function SalesBreakdownView({
@@ -53,13 +62,42 @@ export function SalesBreakdownView({
   initialScope = "all",
   activeScope: controlledScope,
   onScopeChange,
+  selectedMonthKey: controlledMonthKey,
+  onSelectedMonthKeyChange,
+  externalInvoices,
 }: SalesBreakdownViewProps) {
   const { invoices, settings, loadInvoicesForDateRange, fetchDailySalesSummary } = useApp();
   const [selectedPeriod, setSelectedPeriod] = useState<SalesPeriodTab>(initialTab);
+  const [internalMonthKey, setInternalMonthKey] = useState<string>(() => {
+    const now = new Date();
+    return formatMonthKey(now.getFullYear(), now.getMonth());
+  });
+  const activeMonthKey = controlledMonthKey ?? internalMonthKey;
   const [internalScope, setInternalScope] = useState<SalesBreakdownScope>(initialScope);
   const currentScope = controlledScope ?? internalScope;
   const [isLoadingPeriod, setIsLoadingPeriod] = useState<boolean>(false);
   const [serverSummaryRows, setServerSummaryRows] = useState<ServerDailySalesRow[] | null>(null);
+
+  const availableYears = useMemo(() => getAvailableAnalyticsYears(), []);
+  const { year: activeMonthYear, month: activeMonthIndex } = useMemo(
+    () => parseMonthKey(activeMonthKey),
+    [activeMonthKey]
+  );
+  const activeMonthBounds = useMemo(() => getMonthKeyBounds(activeMonthKey), [activeMonthKey]);
+
+  React.useEffect(() => {
+    if (controlledMonthKey) {
+      setSelectedPeriod("month");
+      setSelectedPointKey(null);
+    }
+  }, [controlledMonthKey]);
+
+  const handleMonthChange = (nextKey: string) => {
+    setInternalMonthKey(nextKey);
+    onSelectedMonthKeyChange?.(nextKey);
+    setSelectedPeriod("month");
+    setSelectedPointKey(null);
+  };
 
   // AUTOMATIC DATE-BOUNDED AGGREGATION:
   // 1. Attempts ~2 KB server-side SQL aggregation RPC first (instantaneous & 0 egress overhead)
@@ -76,10 +114,8 @@ export function SalesBreakdownView({
       startDate = monday.toISOString();
       endDate = sunday.toISOString();
     } else if (selectedPeriod === "month") {
-      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0);
-      const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-      startDate = monthStart.toISOString();
-      endDate = monthEnd.toISOString();
+      startDate = activeMonthBounds.startIso;
+      endDate = activeMonthBounds.endIso;
     } else if (selectedPeriod === "year") {
       const yearStart = new Date(now.getFullYear(), 0, 1, 0, 0, 0);
       const yearEnd = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999);
@@ -90,6 +126,7 @@ export function SalesBreakdownView({
     if (!startDate || !endDate) return;
 
     let isMounted = true;
+    setServerSummaryRows(null);
     setIsLoadingPeriod(true);
 
     const runAggregation = async () => {
@@ -118,7 +155,7 @@ export function SalesBreakdownView({
     return () => {
       isMounted = false;
     };
-  }, [selectedPeriod, loadInvoicesForDateRange, fetchDailySalesSummary]);
+  }, [selectedPeriod, activeMonthBounds.startIso, activeMonthBounds.endIso, loadInvoicesForDateRange, fetchDailySalesSummary]);
 
   const handleScopeChange = (scope: SalesBreakdownScope) => {
     setInternalScope(scope);
@@ -130,22 +167,29 @@ export function SalesBreakdownView({
   const [hoveredPointKey, setHoveredPointKey] = useState<string | null>(null);
   const [selectedPointKey, setSelectedPointKey] = useState<string | null>(null);
 
+  const sourceInvoices = externalInvoices ?? invoices;
+
   // Compute the periodic summary data (overlaying server-side aggregation if available)
   const summary: PeriodicSalesSummary = useMemo(() => {
     let base: PeriodicSalesSummary;
     if (selectedPeriod === "week") {
-      base = getWeekDayWiseSales(invoices, undefined, currentScope);
+      base = getWeekDayWiseSales(sourceInvoices, undefined, currentScope);
     } else if (selectedPeriod === "month") {
-      base = getMonthDayWiseSales(invoices, undefined, currentScope);
+      base = getMonthDayWiseSales(
+        sourceInvoices,
+        new Date(activeMonthYear, activeMonthIndex, 1),
+        currentScope,
+        new Date()
+      );
     } else {
-      base = getYearMonthWiseSales(invoices, undefined, currentScope);
+      base = getYearMonthWiseSales(sourceInvoices, undefined, currentScope);
     }
 
     if (serverSummaryRows && serverSummaryRows.length > 0 && selectedPeriod !== "year") {
       return applyServerSalesSummary(base, serverSummaryRows, currentScope);
     }
     return base;
-  }, [invoices, selectedPeriod, currentScope, serverSummaryRows]);
+  }, [sourceInvoices, selectedPeriod, activeMonthYear, activeMonthIndex, currentScope, serverSummaryRows]);
 
   // Determine peak sales value for scaling bars (minimum 1 to avoid division by 0)
   const maxSales = useMemo(() => {
@@ -313,7 +357,7 @@ export function SalesBreakdownView({
                   {selectedPeriod === "week"
                     ? "This Week (Day-wise)"
                     : selectedPeriod === "month"
-                    ? "This Month (Day-wise)"
+                    ? `${activeMonthBounds.shortLabel} (Day-wise)`
                     : "This Year (Month-wise)"}
                 </span>
                 {isLoadingPeriod && <Loader2 className="h-2.5 w-2.5 animate-spin text-purple-300" />}
@@ -391,7 +435,7 @@ export function SalesBreakdownView({
               }`}
             >
               <CalendarDays className="h-3.5 w-3.5" />
-              <span>This Month</span>
+              <span>Month</span>
             </button>
 
             <button
@@ -412,6 +456,36 @@ export function SalesBreakdownView({
               <span>This Year</span>
             </button>
           </div>
+
+          {/* MONTH & YEAR SELECTOR WHEN VIEWING MONTHLY BREAKDOWN */}
+          {selectedPeriod === "month" && (
+            <div className="flex items-center gap-1.5 bg-zinc-900 px-2.5 py-1 rounded-xl border border-zinc-800 h-9">
+              <select
+                aria-label="Breakdown month"
+                value={activeMonthIndex}
+                onChange={(e) => handleMonthChange(formatMonthKey(activeMonthYear, Number(e.target.value)))}
+                className="bg-transparent text-xs text-zinc-100 font-bold focus:outline-none cursor-pointer"
+              >
+                {MONTH_OPTIONS.map((m) => (
+                  <option key={m.value} value={m.value} className="bg-zinc-950">
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Breakdown year"
+                value={activeMonthYear}
+                onChange={(e) => handleMonthChange(formatMonthKey(Number(e.target.value), activeMonthIndex))}
+                className="bg-transparent text-xs text-purple-300 font-bold font-mono focus:outline-none cursor-pointer"
+              >
+                {availableYears.map((y) => (
+                  <option key={y} value={y} className="bg-zinc-950">
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* VIEW MODE TOGGLE (BOTH / CHART / TABLE) */}
           <div className="hidden sm:flex items-center bg-zinc-900 p-1 rounded-xl border border-zinc-800">
