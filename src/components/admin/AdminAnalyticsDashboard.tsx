@@ -9,8 +9,10 @@ import { Badge } from "@/components/ui/badge";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { normalizePhoneNumber } from "@/lib/customerUtils";
 import {
+  calculateGenderSalesDistribution,
   calculateInvoiceProductSaleTotal,
   calculateInvoiceServiceSaleTotal,
+  GenderBucket,
   getInvoiceRealizationFactor,
 } from "@/lib/calculations";
 import {
@@ -71,6 +73,7 @@ export function AdminAnalyticsDashboard() {
   const {
     invoices,
     expenses,
+    customers,
     catalog,
     staff,
     categories,
@@ -346,6 +349,20 @@ export function AdminAnalyticsDashboard() {
     return counts;
   }, [filteredInvoices]);
 
+  // GENDER-WISE SALES DISTRIBUTION
+  const genderDistribution = useMemo(
+    () => calculateGenderSalesDistribution(filteredInvoices, customers),
+    [filteredInvoices, customers]
+  );
+
+  const visibleGenderBuckets = useMemo(
+    () =>
+      genderDistribution.filter(
+        (g) => g.gender === "female" || g.gender === "male" || g.invoiceCount > 0 || g.revenue > 0
+      ),
+    [genderDistribution]
+  );
+
   // TOP SERVICES & TOP PRODUCTS
   const { topServices, topProducts } = useMemo(() => {
     const sMap = new Map<string, { name: string; count: number; revenue: number }>();
@@ -537,6 +554,18 @@ export function AdminAnalyticsDashboard() {
       ["Cash Collections", paymentBreakdown.cash],
       ["Card Collections", paymentBreakdown.card],
       ["Split Collections", paymentBreakdown.split],
+      [],
+      ["GENDER SALES DISTRIBUTION", "REVENUE", "SHARE (%)", "INVOICES", "CLIENTS", "AVG TICKET", "SERVICES REV", "RETAIL REV"],
+      ...genderDistribution.map((g) => [
+        g.label,
+        Math.round(g.revenue),
+        `${g.percentage.toFixed(1)}%`,
+        g.invoiceCount,
+        g.clientCount,
+        g.avgTicket,
+        Math.round(g.serviceRev),
+        Math.round(g.productRev),
+      ]),
       [],
       ["STAFF PERFORMANCE", "TOTAL REVENUE PRODUCED", "SERVICES", "PRODUCTS", "SERVICES COUNT"],
       ...staffLeaderboard.map((s) => [s.name, s.totalRev, s.serviceRev, s.productRev, s.count]),
@@ -859,6 +888,160 @@ export function AdminAnalyticsDashboard() {
           </div>
         </div>
       </div>
+
+      {/* SALES DISTRIBUTION BY GENDER */}
+      <Card className="p-4 bg-zinc-950/80 border-zinc-800">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-zinc-800">
+          <div className="flex items-center gap-2">
+            <Users className="h-5 w-5 text-pink-400" />
+            <div>
+              <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+                Sales Distribution by Gender ({timeframe.toUpperCase()})
+              </h3>
+              <p className="text-[11px] text-zinc-400">
+                Revenue split resolved from client profiles and item-level guest tags.
+              </p>
+            </div>
+          </div>
+          <Badge variant="purple" className="text-[10px] font-mono self-start sm:self-center">
+            Total: {formatCurrency(kpis.grossSales, settings.currency_symbol)}
+          </Badge>
+        </div>
+
+        {/* STACKED SHARE BAR */}
+        <div className="mt-3">
+          <div className="h-3 w-full rounded-full bg-zinc-900 overflow-hidden flex border border-zinc-800">
+            {visibleGenderBuckets.map((g) => {
+              if (g.percentage <= 0) return null;
+              const barColor: Record<GenderBucket, string> = {
+                female: "bg-pink-500",
+                male: "bg-blue-500",
+                other: "bg-purple-500",
+                unspecified: "bg-zinc-500",
+              };
+              return (
+                <div
+                  key={g.gender}
+                  style={{ width: `${g.percentage}%` }}
+                  className={`${barColor[g.gender]} transition-all duration-500`}
+                  title={`${g.label}: ${g.percentage.toFixed(1)}% (${formatCurrency(Math.round(g.revenue), settings.currency_symbol)})`}
+                />
+              );
+            })}
+          </div>
+        </div>
+
+        {/* GENDER BREAKDOWN CARDS */}
+        <div
+          className={`mt-4 grid grid-cols-1 sm:grid-cols-2 ${
+            visibleGenderBuckets.length >= 4
+              ? "lg:grid-cols-4"
+              : visibleGenderBuckets.length === 3
+              ? "lg:grid-cols-3"
+              : "lg:grid-cols-2"
+          } gap-3`}
+        >
+          {visibleGenderBuckets.map((g) => {
+            const styles: Record<
+              GenderBucket,
+              {
+                card: string;
+                badge: string;
+                value: string;
+                bar: string;
+                emoji: string;
+              }
+            > = {
+              female: {
+                card: "bg-gradient-to-br from-pink-950/30 via-zinc-950 to-zinc-900/80 border-pink-500/30",
+                badge: "bg-pink-500/20 text-pink-300",
+                value: "text-pink-300",
+                bar: "bg-pink-500",
+                emoji: "👩",
+              },
+              male: {
+                card: "bg-gradient-to-br from-blue-950/30 via-zinc-950 to-zinc-900/80 border-blue-500/30",
+                badge: "bg-blue-500/20 text-blue-300",
+                value: "text-blue-300",
+                bar: "bg-blue-500",
+                emoji: "👨",
+              },
+              other: {
+                card: "bg-gradient-to-br from-purple-950/30 via-zinc-950 to-zinc-900/80 border-purple-500/30",
+                badge: "bg-purple-500/20 text-purple-300",
+                value: "text-purple-300",
+                bar: "bg-purple-500",
+                emoji: "⚧",
+              },
+              unspecified: {
+                card: "bg-zinc-900/60 border-zinc-700/70",
+                badge: "bg-zinc-800 text-zinc-300",
+                value: "text-zinc-200",
+                bar: "bg-zinc-500",
+                emoji: "👤",
+              },
+            };
+            const st = styles[g.gender];
+
+            return (
+              <div key={g.gender} className={`p-3.5 rounded-2xl border ${st.card}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-base leading-none">{st.emoji}</span>
+                    <span className="text-xs font-bold text-white uppercase tracking-wider">{g.label}</span>
+                  </div>
+                  <span className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full ${st.badge}`}>
+                    {g.percentage.toFixed(1)}%
+                  </span>
+                </div>
+
+                <div className={`mt-2 text-xl font-black font-mono ${st.value}`}>
+                  {formatCurrency(Math.round(g.revenue), settings.currency_symbol)}
+                </div>
+
+                <div className="mt-2 h-1.5 w-full rounded-full bg-zinc-900 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full ${st.bar} transition-all duration-500`}
+                    style={{ width: `${Math.min(100, g.percentage)}%` }}
+                  />
+                </div>
+
+                <div className="mt-2.5 grid grid-cols-3 gap-1.5 text-[10px] text-zinc-400">
+                  <div>
+                    <span className="block text-zinc-500">Invoices</span>
+                    <span className="font-bold text-zinc-200">{g.invoiceCount}</span>
+                  </div>
+                  <div>
+                    <span className="block text-zinc-500">Clients</span>
+                    <span className="font-bold text-zinc-200">{g.clientCount}</span>
+                  </div>
+                  <div>
+                    <span className="block text-zinc-500">Avg Bill</span>
+                    <span className="font-mono font-bold text-zinc-200">
+                      {formatCurrency(g.avgTicket, settings.currency_symbol)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-2 pt-2 border-t border-zinc-800/80 flex items-center justify-between text-[10px] text-zinc-400">
+                  <span>
+                    Svc:{" "}
+                    <span className="font-mono text-zinc-200">
+                      {formatCurrency(Math.round(g.serviceRev), settings.currency_symbol)}
+                    </span>
+                  </span>
+                  <span>
+                    Retail:{" "}
+                    <span className="font-mono text-zinc-200">
+                      {formatCurrency(Math.round(g.productRev), settings.currency_symbol)}
+                    </span>
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
 
       {/* STAFF PERFORMANCE LEADERBOARD */}
       <Card className="p-4 bg-zinc-950/80 border-zinc-800">

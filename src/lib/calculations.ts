@@ -1,4 +1,5 @@
-import { Invoice, InvoiceItem, Staff, StaffPerformanceSummary, DiscountType } from "@/types";
+import { Customer, Invoice, InvoiceItem, Staff, StaffPerformanceSummary, DiscountType } from "@/types";
+import { normalizePhoneNumber } from "./customerUtils";
 
 export function calculateItemTotal(
   unitPrice: number,
@@ -543,4 +544,214 @@ export function calculateStaffPerformance(
   return Array.from(summaryMap.values()).sort(
     (a, b) => b.total_sales_generated - a.total_sales_generated
   );
+}
+
+export type GenderBucket = "female" | "male" | "other" | "unspecified";
+
+export interface GenderSalesSummary {
+  gender: GenderBucket;
+  label: string;
+  revenue: number;
+  serviceRev: number;
+  productRev: number;
+  invoiceCount: number;
+  clientCount: number;
+  avgTicket: number;
+  percentage: number;
+}
+
+const GENDER_LABELS: Record<GenderBucket, string> = {
+  female: "Female",
+  male: "Male",
+  other: "Other",
+  unspecified: "Unspecified",
+};
+
+function normalizeGenderBucket(gender?: string | null): GenderBucket {
+  if (gender === "female" || gender === "male" || gender === "other") {
+    return gender;
+  }
+  return "unspecified";
+}
+
+function getInvoiceClientKey(inv: Partial<Invoice>): string | null {
+  const cleanPhone = normalizePhoneNumber(inv.customer_phone);
+  if (cleanPhone && cleanPhone.length >= 7) {
+    return cleanPhone;
+  }
+  if (inv.customer_name && inv.customer_name.toLowerCase() !== "walk-in guest") {
+    return `inv_${inv.id || inv.invoice_number || inv.customer_name}`;
+  }
+  return null;
+}
+
+/**
+ * Computes sales distribution across genders (Female, Male, Other, Unspecified),
+ * resolving customer gender from invoice metadata or the CRM customer profile and
+ * honoring item/package-level `guest_gender` tags when present.
+ */
+export function calculateGenderSalesDistribution(
+  invoices: Invoice[],
+  customers: Customer[] = []
+): GenderSalesSummary[] {
+  const genderById = new Map<string, GenderBucket>();
+  const genderByPhone = new Map<string, GenderBucket>();
+
+  customers.forEach((c) => {
+    const g = normalizeGenderBucket(c.gender);
+    if (g === "unspecified") return;
+    if (c.id) genderById.set(c.id, g);
+    const phone = normalizePhoneNumber(c.phone);
+    if (phone && phone.length >= 7) {
+      genderByPhone.set(phone, g);
+    }
+  });
+
+  const buckets: Record<
+    GenderBucket,
+    {
+      revenue: number;
+      serviceRev: number;
+      productRev: number;
+      invoiceIds: Set<string>;
+      clientKeys: Set<string>;
+    }
+  > = {
+    female: { revenue: 0, serviceRev: 0, productRev: 0, invoiceIds: new Set(), clientKeys: new Set() },
+    male: { revenue: 0, serviceRev: 0, productRev: 0, invoiceIds: new Set(), clientKeys: new Set() },
+    other: { revenue: 0, serviceRev: 0, productRev: 0, invoiceIds: new Set(), clientKeys: new Set() },
+    unspecified: { revenue: 0, serviceRev: 0, productRev: 0, invoiceIds: new Set(), clientKeys: new Set() },
+  };
+
+  invoices.forEach((inv, idx) => {
+    if (!inv || inv.status === "void" || (inv.status as string) === "cancelled") return;
+
+    const invKey = inv.id || inv.invoice_number || `idx_${idx}`;
+    const invGrandTotal = Number(inv.grand_total) || 0;
+    const factor = getInvoiceRealizationFactor(inv);
+    const primaryClientKey = getInvoiceClientKey(inv);
+
+    const directGender = normalizeGenderBucket(inv.customer_gender);
+    const phoneKey = normalizePhoneNumber(inv.customer_phone);
+    const baseGender: GenderBucket =
+      directGender !== "unspecified"
+        ? directGender
+        : (inv.customer_id && genderById.get(inv.customer_id)) ||
+          (phoneKey.length >= 7 && genderByPhone.get(phoneKey)) ||
+          "unspecified";
+
+    const slices: Array<{
+      gender: GenderBucket;
+      isProduct: boolean;
+      netAmount: number;
+      clientKey: string | null;
+    }> = [];
+
+    (inv.items || []).forEach((it) => {
+      const rawItemTotal =
+        it.total_price !== undefined
+          ? Number(it.total_price) || 0
+          : calculateItemTotal(it.unit_price || 0, it.quantity || 1, it.discount || 0);
+      const itemNet = rawItemTotal * factor;
+      const itemGuestGender = normalizeGenderBucket(it.guest_gender);
+
+      const getGuestClientKey = (guestPhone?: string, guestName?: string): string | null => {
+        const cleanGPhone = normalizePhoneNumber(guestPhone);
+        if (cleanGPhone && cleanGPhone.length >= 7) return cleanGPhone;
+        if (guestName && guestName.trim()) return `guest_${invKey}_${guestName.trim().toLowerCase()}`;
+        return primaryClientKey;
+      };
+
+      if (it.item_type === "package" && it.package_services && it.package_services.length > 0) {
+        const totalPkgCatalog = it.package_services.reduce((s, ps) => s + (Number(ps.price) || 0), 0);
+        it.package_services.forEach((ps) => {
+          const svcWeight =
+            totalPkgCatalog > 0
+              ? (Number(ps.price) || 0) / totalPkgCatalog
+              : 1 / it.package_services!.length;
+          const psGender = normalizeGenderBucket(ps.guest_gender);
+          const resolvedGender =
+            psGender !== "unspecified"
+              ? psGender
+              : itemGuestGender !== "unspecified"
+              ? itemGuestGender
+              : baseGender;
+          const clientKey =
+            psGender !== "unspecified"
+              ? getGuestClientKey(ps.guest_phone || it.guest_phone, ps.guest_name || it.guest_name)
+              : itemGuestGender !== "unspecified"
+              ? getGuestClientKey(it.guest_phone, it.guest_name)
+              : primaryClientKey;
+
+          slices.push({
+            gender: resolvedGender,
+            isProduct: false,
+            netAmount: itemNet * svcWeight,
+            clientKey,
+          });
+        });
+        return;
+      }
+
+      const resolvedGender = itemGuestGender !== "unspecified" ? itemGuestGender : baseGender;
+      const clientKey =
+        itemGuestGender !== "unspecified"
+          ? getGuestClientKey(it.guest_phone, it.guest_name)
+          : primaryClientKey;
+
+      slices.push({
+        gender: resolvedGender,
+        isProduct: it.item_type === "product",
+        netAmount: itemNet,
+        clientKey,
+      });
+    });
+
+    const totalSliceNet = slices.reduce((sum, sl) => sum + sl.netAmount, 0);
+
+    if (slices.length > 0 && totalSliceNet > 0) {
+      slices.forEach((sl) => {
+        const bucket = buckets[sl.gender];
+        bucket.revenue += invGrandTotal * (sl.netAmount / totalSliceNet);
+        if (sl.isProduct) {
+          bucket.productRev += sl.netAmount;
+        } else {
+          bucket.serviceRev += sl.netAmount;
+        }
+        bucket.invoiceIds.add(invKey);
+        if (sl.clientKey) {
+          bucket.clientKeys.add(sl.clientKey);
+        }
+      });
+    } else {
+      const bucket = buckets[baseGender];
+      bucket.revenue += invGrandTotal;
+      bucket.invoiceIds.add(invKey);
+      if (primaryClientKey) {
+        bucket.clientKeys.add(primaryClientKey);
+      }
+    }
+  });
+
+  const totalRevenue = (Object.keys(buckets) as GenderBucket[]).reduce(
+    (sum, g) => sum + buckets[g].revenue,
+    0
+  );
+
+  const orderedGenders: GenderBucket[] = ["female", "male", "other", "unspecified"];
+  return orderedGenders.map((g) => {
+    const b = buckets[g];
+    const invoiceCount = b.invoiceIds.size;
+    return {
+      gender: g,
+      label: GENDER_LABELS[g],
+      revenue: b.revenue,
+      serviceRev: b.serviceRev,
+      productRev: b.productRev,
+      invoiceCount,
+      clientCount: b.clientKeys.size,
+      avgTicket: invoiceCount > 0 ? Math.round(b.revenue / invoiceCount) : 0,
+      percentage: totalRevenue > 0 ? (b.revenue / totalRevenue) * 100 : 0,
+    };
+  });
 }
