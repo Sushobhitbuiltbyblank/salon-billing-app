@@ -1,5 +1,5 @@
 import { Customer, Invoice, InvoiceItem, Staff, StaffPerformanceSummary, DiscountType } from "@/types";
-import { normalizePhoneNumber } from "./customerUtils";
+import { CustomerVisitFilter, matchesCustomerVisitFilter, normalizePhoneNumber } from "./customerUtils";
 
 export function calculateItemTotal(
   unitPrice: number,
@@ -754,4 +754,246 @@ export function calculateGenderSalesDistribution(
       percentage: totalRevenue > 0 ? (b.revenue / totalRevenue) * 100 : 0,
     };
   });
+}
+
+export interface CustomerClientLookup {
+  customerById: Map<string, Customer>;
+  customerByPhone: Map<string, Customer>;
+  invoiceCountByClientKey: Map<string, number>;
+}
+
+export interface InvoiceClientMeta {
+  gender: GenderBucket;
+  totalVisits: number;
+  clientKey: string | null;
+}
+
+/**
+ * Builds fast lookup maps from CRM customers and loaded invoices so analytics
+ * filters and retention breakdowns resolve customer gender and visit count consistently.
+ */
+export function buildCustomerClientLookup(
+  customers: Customer[] = [],
+  referenceInvoices: Invoice[] = []
+): CustomerClientLookup {
+  const customerById = new Map<string, Customer>();
+  const customerByPhone = new Map<string, Customer>();
+
+  customers.forEach((c) => {
+    if (!c) return;
+    if (c.id) customerById.set(c.id, c);
+    const phone = normalizePhoneNumber(c.phone);
+    if (phone && phone.length >= 7 && !customerByPhone.has(phone)) {
+      customerByPhone.set(phone, c);
+    }
+  });
+
+  const invoiceCountByClientKey = new Map<string, number>();
+  referenceInvoices.forEach((inv) => {
+    if (!inv || inv.status === "void" || (inv.status as string) === "cancelled") return;
+    const key = inv.customer_id
+      ? `id:${inv.customer_id}`
+      : (() => {
+          const p = normalizePhoneNumber(inv.customer_phone);
+          return p && p.length >= 7 ? `phone:${p}` : null;
+        })();
+    if (key) {
+      invoiceCountByClientKey.set(key, (invoiceCountByClientKey.get(key) || 0) + 1);
+    }
+  });
+
+  return { customerById, customerByPhone, invoiceCountByClientKey };
+}
+
+export function resolveInvoiceClientMeta(
+  inv: Partial<Invoice>,
+  lookup: CustomerClientLookup
+): InvoiceClientMeta {
+  const phoneKey = normalizePhoneNumber(inv.customer_phone);
+  const matchedCustomer =
+    (inv.customer_id ? lookup.customerById.get(inv.customer_id) : undefined) ||
+    (phoneKey.length >= 7 ? lookup.customerByPhone.get(phoneKey) : undefined);
+
+  const directGender = normalizeGenderBucket(inv.customer_gender);
+  const customerGender = normalizeGenderBucket(matchedCustomer?.gender);
+  const gender: GenderBucket = directGender !== "unspecified" ? directGender : customerGender;
+
+  const byIdCount = inv.customer_id ? lookup.invoiceCountByClientKey.get(`id:${inv.customer_id}`) || 0 : 0;
+  const byPhoneCount = phoneKey.length >= 7 ? lookup.invoiceCountByClientKey.get(`phone:${phoneKey}`) || 0 : 0;
+  const totalVisits = Math.max(Number(matchedCustomer?.total_visits) || 0, byIdCount, byPhoneCount, 1);
+
+  return {
+    gender,
+    totalVisits,
+    clientKey: getInvoiceClientKey(inv),
+  };
+}
+
+export function matchesInvoiceClientSegment(
+  inv: Partial<Invoice>,
+  lookup: CustomerClientLookup,
+  filters: {
+    genderFilter: "all" | GenderBucket;
+    visitFilter: CustomerVisitFilter;
+    customMinVisits?: number;
+  }
+): boolean {
+  const meta = resolveInvoiceClientMeta(inv, lookup);
+  if (filters.genderFilter !== "all" && meta.gender !== filters.genderFilter) {
+    return false;
+  }
+  if (!matchesCustomerVisitFilter({ total_visits: meta.totalVisits }, filters.visitFilter, filters.customMinVisits)) {
+    return false;
+  }
+  return true;
+}
+
+export type VisitTierKey = "0" | "1" | "2" | "3-4" | "5+";
+
+export interface VisitTierBreakdown {
+  tier: VisitTierKey;
+  label: string;
+  crmClientCount: number;
+  periodClientCount: number;
+  periodInvoiceCount: number;
+  periodRevenue: number;
+  periodRevenueShare: number;
+}
+
+export interface VisitRetentionAnalytics {
+  crmTotalCustomers: number;
+  crmVisitedCustomers: number;
+  crmRepeatCustomers: number;
+  crmRetentionRate: number;
+  crmRepeatFemale: number;
+  crmRepeatMale: number;
+  crmRepeatOtherOrUnspecified: number;
+  crmFemaleTotal: number;
+  crmMaleTotal: number;
+  periodClientsServed: number;
+  periodRepeatClients: number;
+  periodRepeatRevenue: number;
+  periodRepeatRevenueShare: number;
+  tiers: VisitTierBreakdown[];
+}
+
+function getVisitTierKey(visits: number): VisitTierKey {
+  if (visits <= 0) return "0";
+  if (visits === 1) return "1";
+  if (visits === 2) return "2";
+  if (visits <= 4) return "3-4";
+  return "5+";
+}
+
+/**
+ * Computes CRM repeat/retention metrics (total, male/female repeat, visit brackets)
+ * alongside selected-timeframe client and revenue distribution by visit frequency.
+ */
+export function calculateVisitRetentionAnalytics(
+  timeframeInvoices: Invoice[],
+  unifiedCustomers: Customer[],
+  referenceInvoices?: Invoice[]
+): VisitRetentionAnalytics {
+  const lookup = buildCustomerClientLookup(unifiedCustomers, referenceInvoices || timeframeInvoices);
+
+  const crmCountByTier: Record<VisitTierKey, number> = { "0": 0, "1": 0, "2": 0, "3-4": 0, "5+": 0 };
+  let crmVisitedCustomers = 0;
+  let crmRepeatCustomers = 0;
+  let crmRepeatFemale = 0;
+  let crmRepeatMale = 0;
+  let crmRepeatOtherOrUnspecified = 0;
+  let crmFemaleTotal = 0;
+  let crmMaleTotal = 0;
+
+  unifiedCustomers.forEach((c) => {
+    const visits = Number(c.total_visits) || 0;
+    const g = normalizeGenderBucket(c.gender);
+    if (g === "female") crmFemaleTotal += 1;
+    else if (g === "male") crmMaleTotal += 1;
+
+    const tier = getVisitTierKey(visits);
+    crmCountByTier[tier] += 1;
+
+    if (visits >= 1) crmVisitedCustomers += 1;
+    if (visits > 1) {
+      crmRepeatCustomers += 1;
+      if (g === "female") crmRepeatFemale += 1;
+      else if (g === "male") crmRepeatMale += 1;
+      else crmRepeatOtherOrUnspecified += 1;
+    }
+  });
+
+  const periodStats: Record<
+    VisitTierKey,
+    { clients: Set<string>; invoices: number; revenue: number }
+  > = {
+    "0": { clients: new Set(), invoices: 0, revenue: 0 },
+    "1": { clients: new Set(), invoices: 0, revenue: 0 },
+    "2": { clients: new Set(), invoices: 0, revenue: 0 },
+    "3-4": { clients: new Set(), invoices: 0, revenue: 0 },
+    "5+": { clients: new Set(), invoices: 0, revenue: 0 },
+  };
+
+  const allPeriodClients = new Set<string>();
+  const repeatPeriodClients = new Set<string>();
+  let totalPeriodRevenue = 0;
+  let periodRepeatRevenue = 0;
+
+  timeframeInvoices.forEach((inv, idx) => {
+    if (!inv || inv.status === "void" || (inv.status as string) === "cancelled") return;
+    const meta = resolveInvoiceClientMeta(inv, lookup);
+    const tier = getVisitTierKey(meta.totalVisits);
+    const rev = Number(inv.grand_total) || 0;
+    const clientId = meta.clientKey || `inv_${inv.id || inv.invoice_number || idx}`;
+
+    periodStats[tier].invoices += 1;
+    periodStats[tier].revenue += rev;
+    periodStats[tier].clients.add(clientId);
+
+    allPeriodClients.add(clientId);
+    totalPeriodRevenue += rev;
+
+    if (meta.totalVisits > 1) {
+      repeatPeriodClients.add(clientId);
+      periodRepeatRevenue += rev;
+    }
+  });
+
+  const tierMeta: Array<{ tier: VisitTierKey; label: string }> = [
+    { tier: "1", label: "1 Visit (First-Time)" },
+    { tier: "2", label: "2 Visits (Returning)" },
+    { tier: "3-4", label: "3–4 Visits (Regular)" },
+    { tier: "5+", label: "5+ Visits (VIP)" },
+    { tier: "0", label: "0 Visits (CRM Only)" },
+  ];
+
+  const tiers: VisitTierBreakdown[] = tierMeta.map(({ tier, label }) => {
+    const p = periodStats[tier];
+    return {
+      tier,
+      label,
+      crmClientCount: crmCountByTier[tier],
+      periodClientCount: p.clients.size,
+      periodInvoiceCount: p.invoices,
+      periodRevenue: p.revenue,
+      periodRevenueShare: totalPeriodRevenue > 0 ? (p.revenue / totalPeriodRevenue) * 100 : 0,
+    };
+  });
+
+  return {
+    crmTotalCustomers: unifiedCustomers.length,
+    crmVisitedCustomers,
+    crmRepeatCustomers,
+    crmRetentionRate: crmVisitedCustomers > 0 ? (crmRepeatCustomers / crmVisitedCustomers) * 100 : 0,
+    crmRepeatFemale,
+    crmRepeatMale,
+    crmRepeatOtherOrUnspecified,
+    crmFemaleTotal,
+    crmMaleTotal,
+    periodClientsServed: allPeriodClients.size,
+    periodRepeatClients: repeatPeriodClients.size,
+    periodRepeatRevenue,
+    periodRepeatRevenueShare: totalPeriodRevenue > 0 ? (periodRepeatRevenue / totalPeriodRevenue) * 100 : 0,
+    tiers,
+  };
 }

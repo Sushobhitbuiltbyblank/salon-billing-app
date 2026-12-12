@@ -7,13 +7,16 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency, formatDate } from "@/lib/utils";
-import { normalizePhoneNumber } from "@/lib/customerUtils";
+import { CustomerVisitFilter, normalizePhoneNumber, unifyCustomerList } from "@/lib/customerUtils";
 import {
+  buildCustomerClientLookup,
   calculateGenderSalesDistribution,
   calculateInvoiceProductSaleTotal,
   calculateInvoiceServiceSaleTotal,
+  calculateVisitRetentionAnalytics,
   GenderBucket,
   getInvoiceRealizationFactor,
+  matchesInvoiceClientSegment,
 } from "@/lib/calculations";
 import {
   BarChart3,
@@ -86,6 +89,9 @@ export function AdminAnalyticsDashboard() {
 
   const [customStartDate, setCustomStartDate] = useState<string>("");
   const [customEndDate, setCustomEndDate] = useState<string>("");
+  const [genderFilter, setGenderFilter] = useState<"all" | GenderBucket>("all");
+  const [visitFilter, setVisitFilter] = useState<CustomerVisitFilter>("all");
+  const [customMinVisits, setCustomMinVisits] = useState<number>(2);
 
   // ON-DEMAND HISTORICAL DATA CACHE (LOADED ONLY WHEN USER REQUESTS > 1 QUARTER)
   const [remoteDataset, setRemoteDataset] = useState<{
@@ -239,7 +245,17 @@ export function AdminAnalyticsDashboard() {
     };
   }, [remoteRequestSpec.needsRemote, remoteDataset, invoices, expenses, quarterWindowStartMs]);
 
-  // FILTER INVOICES & EXPENSES BASED ON SELECTED TIMEFRAME
+  const unifiedCustomers = useMemo(
+    () => unifyCustomerList(customers, activeInvoices),
+    [customers, activeInvoices]
+  );
+
+  const clientLookup = useMemo(
+    () => buildCustomerClientLookup(unifiedCustomers, activeInvoices),
+    [unifiedCustomers, activeInvoices]
+  );
+
+  // FILTER INVOICES & EXPENSES BASED ON SELECTED TIMEFRAME + GENDER/VISIT SEGMENT
   const { filteredInvoices, filteredExpenses } = useMemo(() => {
     const now = new Date();
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -268,10 +284,20 @@ export function AdminAnalyticsDashboard() {
       return true; // "all"
     };
 
+    const hasSegmentFilter = genderFilter !== "all" || visitFilter !== "all";
+
     const fInvoices = activeInvoices.filter((inv) => {
       if (inv.status === "void") return false;
       const invTime = new Date(inv.created_at).getTime();
-      return matchesTimeframe(invTime);
+      if (!matchesTimeframe(invTime)) return false;
+      if (hasSegmentFilter) {
+        return matchesInvoiceClientSegment(inv, clientLookup, {
+          genderFilter,
+          visitFilter,
+          customMinVisits,
+        });
+      }
+      return true;
     });
 
     const fExpenses = activeExpenses.filter((exp) => {
@@ -280,7 +306,17 @@ export function AdminAnalyticsDashboard() {
     });
 
     return { filteredInvoices: fInvoices, filteredExpenses: fExpenses };
-  }, [activeInvoices, activeExpenses, timeframe, customStartDate, customEndDate]);
+  }, [
+    activeInvoices,
+    activeExpenses,
+    timeframe,
+    customStartDate,
+    customEndDate,
+    genderFilter,
+    visitFilter,
+    customMinVisits,
+    clientLookup,
+  ]);
 
   // COMPUTE SUMMARY KPIS
   const kpis = useMemo(() => {
@@ -362,6 +398,27 @@ export function AdminAnalyticsDashboard() {
       ),
     [genderDistribution]
   );
+
+  // CLIENT RETENTION & VISIT FREQUENCY ANALYTICS
+  const visitRetention = useMemo(
+    () => calculateVisitRetentionAnalytics(filteredInvoices, unifiedCustomers, activeInvoices),
+    [filteredInvoices, unifiedCustomers, activeInvoices]
+  );
+
+  const crmGenderCounts = useMemo(() => {
+    let female = 0;
+    let male = 0;
+    let other = 0;
+    let unspecified = 0;
+    unifiedCustomers.forEach((c) => {
+      const g = c.gender || "unspecified";
+      if (g === "female") female += 1;
+      else if (g === "male") male += 1;
+      else if (g === "other") other += 1;
+      else unspecified += 1;
+    });
+    return { female, male, other, unspecified };
+  }, [unifiedCustomers]);
 
   // TOP SERVICES & TOP PRODUCTS
   const { topServices, topProducts } = useMemo(() => {
@@ -567,6 +624,19 @@ export function AdminAnalyticsDashboard() {
         Math.round(g.productRev),
       ]),
       [],
+      ["CLIENT RETENTION & VISIT FREQUENCY", "CRM CLIENTS", "PERIOD CLIENTS", "PERIOD INVOICES", "PERIOD REVENUE", "REVENUE SHARE (%)"],
+      ["Total CRM Customers", visitRetention.crmTotalCustomers, visitRetention.periodClientsServed, kpis.invoiceCount, Math.round(kpis.grossSales), "100.0%"],
+      ["Repeat Customers (2+ Visits)", visitRetention.crmRepeatCustomers, visitRetention.periodRepeatClients, "", Math.round(visitRetention.periodRepeatRevenue), `${visitRetention.periodRepeatRevenueShare.toFixed(1)}%`],
+      ["Repeat Female / Male", `${visitRetention.crmRepeatFemale} F / ${visitRetention.crmRepeatMale} M`, "", "", "", ""],
+      ...visitRetention.tiers.map((t) => [
+        t.label,
+        t.crmClientCount,
+        t.periodClientCount,
+        t.periodInvoiceCount,
+        Math.round(t.periodRevenue),
+        `${t.periodRevenueShare.toFixed(1)}%`,
+      ]),
+      [],
       ["STAFF PERFORMANCE", "TOTAL REVENUE PRODUCED", "SERVICES", "PRODUCTS", "SERVICES COUNT"],
       ...staffLeaderboard.map((s) => [s.name, s.totalRev, s.serviceRev, s.productRev, s.count]),
       [],
@@ -705,6 +775,89 @@ export function AdminAnalyticsDashboard() {
               onChange={(e) => setCustomEndDate(e.target.value)}
               className="h-8 px-2 text-xs bg-zinc-950 border border-zinc-800 rounded-lg text-white"
             />
+          </div>
+        )}
+      </div>
+
+      {/* CLIENT SEGMENT FILTERS (GENDER & NUMBER OF VISITS) */}
+      <div className="p-2.5 bg-zinc-900/70 border border-zinc-800/90 rounded-2xl flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold text-zinc-400 uppercase tracking-wider px-1">
+            <Filter className="h-3.5 w-3.5 text-purple-400" />
+            <span>Client Filters:</span>
+          </div>
+
+          {/* GENDER FILTER */}
+          <div className="flex items-center bg-zinc-950 p-0.5 rounded-xl border border-zinc-800 overflow-x-auto">
+            {[
+              { id: "all", label: "All Genders" },
+              { id: "female", label: `👩 Female (${crmGenderCounts.female})` },
+              { id: "male", label: `👨 Male (${crmGenderCounts.male})` },
+              ...(crmGenderCounts.other > 0 ? [{ id: "other", label: `⚧ Other (${crmGenderCounts.other})` }] : []),
+              ...(crmGenderCounts.unspecified > 0
+                ? [{ id: "unspecified", label: `👤 Unspecified (${crmGenderCounts.unspecified})` }]
+                : []),
+            ].map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => setGenderFilter(g.id as "all" | GenderBucket)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                  genderFilter === g.id
+                    ? "bg-purple-600 text-white shadow-sm font-black"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                {g.label}
+              </button>
+            ))}
+          </div>
+
+          {/* NO. OF VISITS FILTER */}
+          <div className="flex items-center gap-1.5 bg-zinc-950 px-2.5 py-1 rounded-xl border border-zinc-800 h-8">
+            <span className="text-[11px] text-zinc-400 font-bold whitespace-nowrap">Visits:</span>
+            <select
+              aria-label="Filter analytics by customer visit count"
+              value={visitFilter}
+              onChange={(e) => setVisitFilter(e.target.value as CustomerVisitFilter)}
+              className="bg-transparent text-xs text-zinc-200 font-bold focus:outline-none cursor-pointer"
+            >
+              <option value="all" className="bg-zinc-950">All Visits</option>
+              <option value="2+" className="bg-zinc-950">2+ Visits (Repeat · {visitRetention.crmRepeatCustomers})</option>
+              <option value="1" className="bg-zinc-950">1 Visit (First-Time)</option>
+              <option value="3+" className="bg-zinc-950">3+ Visits</option>
+              <option value="5+" className="bg-zinc-950">5+ Visits (VIP)</option>
+              <option value="0" className="bg-zinc-950">0 Visits</option>
+              <option value="custom" className="bg-zinc-950">Custom (Min N+)</option>
+            </select>
+            {visitFilter === "custom" && (
+              <input
+                type="number"
+                min={0}
+                value={customMinVisits}
+                onChange={(e) => setCustomMinVisits(Math.max(0, Number(e.target.value) || 0))}
+                aria-label="Minimum number of visits"
+                className="w-12 h-6 px-1.5 text-xs bg-zinc-900 border border-zinc-700 rounded-md text-white font-mono text-center focus:outline-none focus:ring-1 focus:ring-purple-500"
+              />
+            )}
+          </div>
+        </div>
+
+        {(genderFilter !== "all" || visitFilter !== "all") && (
+          <div className="flex items-center gap-2">
+            <Badge variant="purple" className="text-[10px] font-mono">
+              Filtered: {kpis.invoiceCount} bills · {kpis.uniqueClients} clients
+            </Badge>
+            <button
+              type="button"
+              onClick={() => {
+                setGenderFilter("all");
+                setVisitFilter("all");
+              }}
+              className="text-[11px] text-zinc-300 hover:text-white px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 transition-colors cursor-pointer"
+            >
+              Clear Filters
+            </button>
           </div>
         )}
       </div>
@@ -1038,6 +1191,141 @@ export function AdminAnalyticsDashboard() {
                   </span>
                 </div>
               </div>
+            );
+          })}
+        </div>
+      </Card>
+
+      {/* CLIENT RETENTION & VISIT FREQUENCY */}
+      <Card className="p-4 bg-zinc-950/80 border-zinc-800">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-zinc-800">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-5 w-5 text-emerald-400" />
+            <div>
+              <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+                Client Retention & Visit Frequency ({timeframe.toUpperCase()})
+              </h3>
+              <p className="text-[11px] text-zinc-400">
+                Repeat client loyalty across your CRM ({visitRetention.crmTotalCustomers} profiles) and revenue by visit tier in this period.
+              </p>
+            </div>
+          </div>
+          <Badge variant="purple" className="text-[10px] font-mono self-start sm:self-center">
+            Retention Rate: {visitRetention.crmRetentionRate.toFixed(1)}%
+          </Badge>
+        </div>
+
+        {/* RETENTION HIGHLIGHT METRICS */}
+        <div className="mt-3 grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div
+            onClick={() => setVisitFilter((prev) => (prev === "2+" ? "all" : "2+"))}
+            className={`p-3 rounded-2xl border cursor-pointer transition-all ${
+              visitFilter === "2+"
+                ? "bg-emerald-950/40 border-emerald-500 ring-1 ring-emerald-500/60"
+                : "bg-zinc-900/60 border-zinc-800 hover:border-emerald-500/50"
+            }`}
+            title="Click to filter analytics to repeat (2+ visits) customers"
+          >
+            <span className="text-[10px] text-emerald-300 uppercase font-bold tracking-wider block">
+              Repeat Clients (2+ Visits)
+            </span>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="text-xl font-black text-emerald-300 font-mono">
+                {visitRetention.crmRepeatCustomers}
+              </span>
+              <span className="text-[11px] text-zinc-400">
+                / {visitRetention.crmVisitedCustomers} visited
+              </span>
+            </div>
+            <span className="text-[10px] text-zinc-500 block mt-0.5">
+              {visitRetention.crmRetentionRate.toFixed(1)}% repeat rate · click to filter
+            </span>
+          </div>
+
+          <div className="p-3 rounded-2xl border bg-zinc-900/60 border-zinc-800">
+            <span className="text-[10px] text-zinc-400 uppercase font-bold tracking-wider block">
+              Repeat Split by Gender
+            </span>
+            <div className="mt-1 flex items-center gap-3 text-sm font-black font-mono">
+              <span className="text-pink-300">👩 {visitRetention.crmRepeatFemale}</span>
+              <span className="text-zinc-600">/</span>
+              <span className="text-blue-300">👨 {visitRetention.crmRepeatMale}</span>
+            </div>
+            <span className="text-[10px] text-zinc-500 block mt-1">
+              Out of {visitRetention.crmFemaleTotal} F & {visitRetention.crmMaleTotal} M clients
+            </span>
+          </div>
+
+          <div className="p-3 rounded-2xl border bg-zinc-900/60 border-zinc-800">
+            <span className="text-[10px] text-purple-300 uppercase font-bold tracking-wider block">
+              Period Repeat Clients Served
+            </span>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="text-xl font-black text-white font-mono">
+                {visitRetention.periodRepeatClients}
+              </span>
+              <span className="text-[11px] text-zinc-400">
+                / {visitRetention.periodClientsServed} served
+              </span>
+            </div>
+            <span className="text-[10px] text-zinc-500 block mt-0.5">
+              {visitRetention.periodClientsServed > 0
+                ? `${((visitRetention.periodRepeatClients / visitRetention.periodClientsServed) * 100).toFixed(1)}% of clients in period`
+                : "No clients in period"}
+            </span>
+          </div>
+
+          <div className="p-3 rounded-2xl border bg-gradient-to-br from-purple-950/30 via-zinc-950 to-zinc-900/80 border-purple-500/30">
+            <span className="text-[10px] text-purple-300 uppercase font-bold tracking-wider block">
+              Period Repeat Revenue
+            </span>
+            <div className="mt-1 text-xl font-black text-purple-300 font-mono">
+              {formatCurrency(Math.round(visitRetention.periodRepeatRevenue), settings.currency_symbol)}
+            </div>
+            <span className="text-[10px] text-zinc-400 block mt-0.5">
+              {visitRetention.periodRepeatRevenueShare.toFixed(1)}% of period sales
+            </span>
+          </div>
+        </div>
+
+        {/* VISIT FREQUENCY TIERS */}
+        <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          {visitRetention.tiers.map((tier) => {
+            const filterMap: Record<typeof tier.tier, CustomerVisitFilter> = {
+              "0": "0",
+              "1": "1",
+              "2": "2+",
+              "3-4": "3+",
+              "5+": "5+",
+            };
+            const targetFilter = filterMap[tier.tier];
+            const isActive = visitFilter === targetFilter;
+
+            return (
+              <button
+                key={tier.tier}
+                type="button"
+                onClick={() => setVisitFilter((prev) => (prev === targetFilter ? "all" : targetFilter))}
+                className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                  isActive
+                    ? "bg-purple-950/40 border-purple-500 ring-1 ring-purple-500/50"
+                    : "bg-zinc-900/50 border-zinc-800/90 hover:border-zinc-700"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[11px] font-bold text-zinc-200">{tier.label}</span>
+                  <span className="text-[10px] font-mono text-purple-300 font-bold">
+                    {tier.periodRevenueShare.toFixed(1)}%
+                  </span>
+                </div>
+                <div className="mt-1.5 text-base font-black text-white font-mono">
+                  {formatCurrency(Math.round(tier.periodRevenue), settings.currency_symbol)}
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[10px] text-zinc-400">
+                  <span>CRM: <strong className="text-zinc-200">{tier.crmClientCount}</strong></span>
+                  <span>Period: <strong className="text-zinc-200">{tier.periodClientCount}</strong> ({tier.periodInvoiceCount} bills)</span>
+                </div>
+              </button>
             );
           })}
         </div>
