@@ -26,7 +26,13 @@ import { AdminInvoiceManagement } from "@/components/admin/AdminInvoiceManagemen
 import { AdminRewardsManagement } from "@/components/admin/AdminRewardsManagement";
 import { AdminWhatsAppTest } from "@/components/admin/AdminWhatsAppTest";
 import { formatCurrency, formatDate, generateUUID } from "@/lib/utils";
-import { unifyCustomerList, isCustomerInTimeframe, CustomerTimeframeFilter } from "@/lib/customerUtils";
+import {
+  unifyCustomerList,
+  isCustomerInTimeframe,
+  CustomerTimeframeFilter,
+  CustomerVisitFilter,
+  matchesCustomerVisitFilter,
+} from "@/lib/customerUtils";
 import {
   Shield,
   Users,
@@ -258,6 +264,8 @@ export function AdminPortal() {
   const [customerSearchQuery, setCustomerSearchQuery] = useState("");
   const [customerGenderFilters, setCustomerGenderFilters] = useState<string[]>([]);
   const [customerVipOnly, setCustomerVipOnly] = useState<boolean>(false);
+  const [customerVisitFilter, setCustomerVisitFilter] = useState<CustomerVisitFilter>("all");
+  const [customerMinVisits, setCustomerMinVisits] = useState<number>(2);
   const [customerTimeframeFilter, setCustomerTimeframeFilter] = useState<CustomerTimeframeFilter>("all");
   const [customerSortBy, setCustomerSortBy] = useState<"spent" | "visits" | "name" | "recent">("recent");
   const [selectedHistoryCustomer, setSelectedHistoryCustomer] = useState<Customer | null>(null);
@@ -277,13 +285,15 @@ export function AdminPortal() {
     Boolean(customerSearchQuery) ||
     customerTimeframeFilter !== "all" ||
     customerGenderFilters.length > 0 ||
-    customerVipOnly;
+    customerVipOnly ||
+    customerVisitFilter !== "all";
 
   const handleResetCustomerFilters = () => {
     setCustomerSearchQuery("");
     setCustomerTimeframeFilter("all");
     setCustomerGenderFilters([]);
     setCustomerVipOnly(false);
+    setCustomerVisitFilter("all");
   };
 
   const customerStats = useMemo(() => {
@@ -292,6 +302,11 @@ export function AdminPortal() {
     const weekClients = unifiedCustomers.filter((c) => isCustomerInTimeframe(c, "week")).length;
     const monthClients = unifiedCustomers.filter((c) => isCustomerInTimeframe(c, "month")).length;
     const vipClients = unifiedCustomers.filter((c) => (c.total_visits || 0) >= 5).length;
+    const repeatClients = unifiedCustomers.filter((c) => (c.total_visits || 0) >= 2).length;
+    const femaleClients = unifiedCustomers.filter((c) => (c.gender || "unspecified") === "female").length;
+    const maleClients = unifiedCustomers.filter((c) => (c.gender || "unspecified") === "male").length;
+    const otherClients = unifiedCustomers.filter((c) => (c.gender || "unspecified") === "other").length;
+    const unspecifiedClients = unifiedCustomers.filter((c) => (c.gender || "unspecified") === "unspecified").length;
     const totalRevenue = unifiedCustomers.reduce((acc, c) => acc + (c.total_spent || 0), 0);
     const totalVisits = unifiedCustomers.reduce((acc, c) => acc + (c.total_visits || 0), 0);
     const avgVisits = totalClients > 0 ? (totalVisits / totalClients).toFixed(1) : "0";
@@ -302,10 +317,60 @@ export function AdminPortal() {
       weekClients,
       monthClients,
       vipClients,
+      repeatClients,
+      femaleClients,
+      maleClients,
+      otherClients,
+      unspecifiedClients,
       totalRevenue,
       avgVisits,
     };
   }, [unifiedCustomers]);
+
+  const filteredAdminCustomers = useMemo(() => {
+    const q = customerSearchQuery.toLowerCase().trim();
+    return unifiedCustomers
+      .filter((c) => {
+        if (q) {
+          const matchSearch =
+            c.name.toLowerCase().includes(q) ||
+            c.phone.includes(q) ||
+            (c.email && c.email.toLowerCase().includes(q)) ||
+            (c.notes && c.notes.toLowerCase().includes(q));
+          if (!matchSearch) return false;
+        }
+        if (
+          customerGenderFilters.length > 0 &&
+          !customerGenderFilters.includes(c.gender || "unspecified")
+        ) {
+          return false;
+        }
+        if (!isCustomerInTimeframe(c, customerTimeframeFilter)) return false;
+        if (!matchesCustomerVisitFilter(c, customerVisitFilter, customerMinVisits)) return false;
+        if (customerVipOnly && (c.total_visits || 0) < 5) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        if (customerSortBy === "spent") return (b.total_spent || 0) - (a.total_spent || 0);
+        if (customerSortBy === "visits") return (b.total_visits || 0) - (a.total_visits || 0);
+        if (customerSortBy === "name") return a.name.localeCompare(b.name);
+        if (customerSortBy === "recent") {
+          const dateA = a.last_visit ? new Date(a.last_visit).getTime() : 0;
+          const dateB = b.last_visit ? new Date(b.last_visit).getTime() : 0;
+          return dateB - dateA;
+        }
+        return 0;
+      });
+  }, [
+    unifiedCustomers,
+    customerSearchQuery,
+    customerGenderFilters,
+    customerTimeframeFilter,
+    customerVisitFilter,
+    customerMinVisits,
+    customerVipOnly,
+    customerSortBy,
+  ]);
 
   const [visiblePins, setVisiblePins] = useState<Record<string, boolean>>({});
 
@@ -1040,11 +1105,11 @@ export function AdminPortal() {
               </div>
 
               {/* MULTI-SELECT GENDER TABS */}
-              <div className="flex items-center bg-zinc-950 p-0.5 rounded-xl border border-zinc-800">
+              <div className="flex items-center bg-zinc-950 p-0.5 rounded-xl border border-zinc-800 overflow-x-auto">
                 <button
                   type="button"
                   onClick={() => setCustomerGenderFilters([])}
-                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                     customerGenderFilters.length === 0
                       ? "bg-purple-600 text-white shadow-sm font-black"
                       : "text-zinc-400 hover:text-white"
@@ -1053,9 +1118,12 @@ export function AdminPortal() {
                   All Genders
                 </button>
                 {[
-                  { id: "female", label: "👩 Female" },
-                  { id: "male", label: "👨 Male" },
-                  { id: "other", label: "⚧ Other" },
+                  { id: "female", label: `👩 Female (${customerStats.femaleClients})` },
+                  { id: "male", label: `👨 Male (${customerStats.maleClients})` },
+                  { id: "other", label: `⚧ Other${customerStats.otherClients > 0 ? ` (${customerStats.otherClients})` : ""}` },
+                  ...(customerStats.unspecifiedClients > 0
+                    ? [{ id: "unspecified", label: `👤 Unspecified (${customerStats.unspecifiedClients})` }]
+                    : []),
                 ].map((g) => {
                   const isSelected = customerGenderFilters.includes(g.id);
                   return (
@@ -1063,7 +1131,7 @@ export function AdminPortal() {
                       key={g.id}
                       type="button"
                       onClick={() => handleToggleCustomerGender(g.id)}
-                      className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                         isSelected
                           ? "bg-purple-600 text-white shadow-sm font-black"
                           : "text-zinc-400 hover:text-white"
@@ -1073,6 +1141,35 @@ export function AdminPortal() {
                     </button>
                   );
                 })}
+              </div>
+
+              {/* NO. OF VISITS FILTER */}
+              <div className="flex items-center gap-1.5 bg-zinc-950 px-2.5 py-1 rounded-xl border border-zinc-800 h-9">
+                <span className="text-[11px] text-zinc-400 font-bold whitespace-nowrap">Visits:</span>
+                <select
+                  aria-label="Filter by number of visits"
+                  value={customerVisitFilter}
+                  onChange={(e) => setCustomerVisitFilter(e.target.value as CustomerVisitFilter)}
+                  className="bg-transparent text-xs text-zinc-200 font-bold focus:outline-none cursor-pointer"
+                >
+                  <option value="all" className="bg-zinc-950">All Visits</option>
+                  <option value="2+" className="bg-zinc-950">2+ Visits (Repeat · {customerStats.repeatClients})</option>
+                  <option value="1" className="bg-zinc-950">1 Visit (First-Time)</option>
+                  <option value="3+" className="bg-zinc-950">3+ Visits</option>
+                  <option value="5+" className="bg-zinc-950">5+ Visits (VIP · {customerStats.vipClients})</option>
+                  <option value="0" className="bg-zinc-950">0 Visits</option>
+                  <option value="custom" className="bg-zinc-950">Custom (Min N+)</option>
+                </select>
+                {customerVisitFilter === "custom" && (
+                  <input
+                    type="number"
+                    min={0}
+                    value={customerMinVisits}
+                    onChange={(e) => setCustomerMinVisits(Math.max(0, Number(e.target.value) || 0))}
+                    aria-label="Minimum number of visits"
+                    className="w-12 h-6 px-1.5 text-xs bg-zinc-900 border border-zinc-700 rounded-md text-white font-mono text-center focus:outline-none focus:ring-1 focus:ring-purple-500"
+                  />
+                )}
               </div>
 
               {/* MULTI-FILTER VIP TOGGLE */}
@@ -1106,89 +1203,31 @@ export function AdminPortal() {
               </div>
 
               {/* DYNAMIC RESULT COUNT BADGE ON THE SIDE */}
-              {(() => {
-                const count = unifiedCustomers.filter((c) => {
-                  const q = customerSearchQuery.toLowerCase().trim();
-                  if (q) {
-                    const match =
-                      c.name.toLowerCase().includes(q) ||
-                      c.phone.includes(q) ||
-                      (c.email && c.email.toLowerCase().includes(q)) ||
-                      (c.notes && c.notes.toLowerCase().includes(q));
-                    if (!match) return false;
-                  }
-                  if (!isCustomerInTimeframe(c, customerTimeframeFilter)) return false;
-                  if (
-                    customerGenderFilters.length > 0 &&
-                    !customerGenderFilters.includes(c.gender || "unspecified")
-                  )
-                    return false;
-                  if (customerVipOnly && (c.total_visits || 0) < 5) return false;
-                  return true;
-                }).length;
+              <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-950/60 border border-purple-500/40 text-xs font-bold text-purple-200 shrink-0 h-9">
+                  <Users className="h-3.5 w-3.5 text-purple-400" />
+                  <span>Count:</span>
+                  <span className="text-white font-black font-mono text-sm">{filteredAdminCustomers.length}</span>
+                  <span className="text-zinc-500 text-[10px] font-normal">/ {unifiedCustomers.length}</span>
+                </div>
 
-                return (
-                  <div className="flex items-center gap-1.5">
-                    <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-950/60 border border-purple-500/40 text-xs font-bold text-purple-200 shrink-0 h-9">
-                      <Users className="h-3.5 w-3.5 text-purple-400" />
-                      <span>Count:</span>
-                      <span className="text-white font-black font-mono text-sm">{count}</span>
-                      <span className="text-zinc-500 text-[10px] font-normal">/ {unifiedCustomers.length}</span>
-                    </div>
-
-                    {hasActiveCustomerFilters && (
-                      <button
-                        type="button"
-                        onClick={handleResetCustomerFilters}
-                        className="text-[11px] text-zinc-400 hover:text-white px-2 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 transition-colors cursor-pointer h-9"
-                        title="Reset all filters"
-                      >
-                        Reset
-                      </button>
-                    )}
-                  </div>
-                );
-              })()}
+                {hasActiveCustomerFilters && (
+                  <button
+                    type="button"
+                    onClick={handleResetCustomerFilters}
+                    className="text-[11px] text-zinc-400 hover:text-white px-2 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 transition-colors cursor-pointer h-9"
+                    title="Reset all filters"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
           {/* CUSTOMERS LIST / TABLE */}
           {(() => {
-            const filteredCustomers = unifiedCustomers
-              .filter((c) => {
-                const q = customerSearchQuery.toLowerCase().trim();
-                if (q) {
-                  const matchSearch =
-                    c.name.toLowerCase().includes(q) ||
-                    c.phone.includes(q) ||
-                    (c.email && c.email.toLowerCase().includes(q)) ||
-                    (c.notes && c.notes.toLowerCase().includes(q));
-                  if (!matchSearch) return false;
-                }
-
-                if (
-                  customerGenderFilters.length > 0 &&
-                  !customerGenderFilters.includes(c.gender || "unspecified")
-                )
-                  return false;
-
-                if (!isCustomerInTimeframe(c, customerTimeframeFilter)) return false;
-
-                if (customerVipOnly && (c.total_visits || 0) < 5) return false;
-
-                return true;
-              })
-              .sort((a, b) => {
-                if (customerSortBy === "spent") return (b.total_spent || 0) - (a.total_spent || 0);
-                if (customerSortBy === "visits") return (b.total_visits || 0) - (a.total_visits || 0);
-                if (customerSortBy === "name") return a.name.localeCompare(b.name);
-                if (customerSortBy === "recent") {
-                  const dateA = a.last_visit ? new Date(a.last_visit).getTime() : 0;
-                  const dateB = b.last_visit ? new Date(b.last_visit).getTime() : 0;
-                  return dateB - dateA;
-                }
-                return 0;
-              });
+            const filteredCustomers = filteredAdminCustomers;
 
             if (filteredCustomers.length === 0) {
               return (

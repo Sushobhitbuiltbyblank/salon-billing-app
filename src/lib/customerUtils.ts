@@ -360,6 +360,39 @@ export function unifyCustomerList(
 
 export type CustomerTimeframeFilter = "all" | "today" | "week" | "month";
 
+export type CustomerVisitFilter = "all" | "0" | "1" | "2+" | "3+" | "5+" | "custom";
+
+/**
+ * Evaluates whether a customer matches the selected visit count filter.
+ */
+export function matchesCustomerVisitFilter(
+  customer: Pick<Customer, "total_visits">,
+  visitFilter: CustomerVisitFilter,
+  customMinVisits?: number
+): boolean {
+  const visits = Number(customer.total_visits) || 0;
+  switch (visitFilter) {
+    case "all":
+      return true;
+    case "0":
+      return visits === 0;
+    case "1":
+      return visits === 1;
+    case "2+":
+      return visits >= 2;
+    case "3+":
+      return visits >= 3;
+    case "5+":
+      return visits >= 5;
+    case "custom": {
+      const min = Math.max(0, Number(customMinVisits) || 0);
+      return visits >= min;
+    }
+    default:
+      return true;
+  }
+}
+
 /**
  * Evaluates whether a customer visited/registered within a given timeframe (today, this week, this month).
  */

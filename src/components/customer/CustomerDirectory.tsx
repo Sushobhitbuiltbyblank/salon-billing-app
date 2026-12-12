@@ -24,6 +24,8 @@ import {
   isAnonymousCustomerName,
   isCustomerInTimeframe,
   CustomerTimeframeFilter,
+  CustomerVisitFilter,
+  matchesCustomerVisitFilter,
 } from "@/lib/customerUtils";
 import {
   detectCustomerReminders,
@@ -99,6 +101,8 @@ export function CustomerDirectory() {
   const [reminderSubFilter, setReminderSubFilter] = useState<ReminderFilterType>("pending");
   const [searchQuery, setSearchQuery] = useState("");
   const [genderFilter, setGenderFilter] = useState<string>("all");
+  const [visitFilter, setVisitFilter] = useState<CustomerVisitFilter>("all");
+  const [customMinVisits, setCustomMinVisits] = useState<number>(2);
   const [sortBy, setSortBy] = useState<"spent" | "visits" | "name" | "recent">("recent");
 
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
@@ -169,6 +173,11 @@ export function CustomerDirectory() {
     const weekClients = unifiedCustomers.filter((c) => isCustomerInTimeframe(c, "week")).length;
     const monthClients = unifiedCustomers.filter((c) => isCustomerInTimeframe(c, "month")).length;
     const vipClients = unifiedCustomers.filter((c) => (c.total_visits || 0) >= 5).length;
+    const repeatClients = unifiedCustomers.filter((c) => (c.total_visits || 0) >= 2).length;
+    const femaleClients = unifiedCustomers.filter((c) => (c.gender || "unspecified") === "female").length;
+    const maleClients = unifiedCustomers.filter((c) => (c.gender || "unspecified") === "male").length;
+    const otherClients = unifiedCustomers.filter((c) => (c.gender || "unspecified") === "other").length;
+    const unspecifiedClients = unifiedCustomers.filter((c) => (c.gender || "unspecified") === "unspecified").length;
     const totalRevenue = unifiedCustomers.reduce((acc, c) => acc + (c.total_spent || 0), 0);
     const totalVisits = unifiedCustomers.reduce((acc, c) => acc + (c.total_visits || 0), 0);
     const avgVisits = totalClients > 0 ? (totalVisits / totalClients).toFixed(1) : "0";
@@ -179,6 +188,11 @@ export function CustomerDirectory() {
       weekClients,
       monthClients,
       vipClients,
+      repeatClients,
+      femaleClients,
+      maleClients,
+      otherClients,
+      unspecifiedClients,
       totalRevenue,
       avgVisits,
     };
@@ -199,7 +213,9 @@ export function CustomerDirectory() {
           (c.email && c.email.toLowerCase().includes(q)) ||
           (c.notes && c.notes.toLowerCase().includes(q));
 
-        const matchGender = genderFilter === "all" || c.gender === genderFilter;
+        const matchGender =
+          genderFilter === "all" || (c.gender || "unspecified") === genderFilter;
+        const matchVisits = matchesCustomerVisitFilter(c, visitFilter, customMinVisits);
 
         // Sub-filter inside Reminders tab with 30-day cooldown logic
         let matchSubFilter = true;
@@ -213,7 +229,7 @@ export function CustomerDirectory() {
           matchSubFilter = rem.isOverdue && !rem.inCooldown;
         }
 
-        return matchSearch && matchGender && matchSubFilter;
+        return matchSearch && matchGender && matchVisits && matchSubFilter;
       });
     }
 
@@ -227,11 +243,13 @@ export function CustomerDirectory() {
           (c.email && c.email.toLowerCase().includes(q)) ||
           (c.notes && c.notes.toLowerCase().includes(q));
 
-        const matchGender = genderFilter === "all" || c.gender === genderFilter;
+        const matchGender =
+          genderFilter === "all" || (c.gender || "unspecified") === genderFilter;
+        const matchVisits = matchesCustomerVisitFilter(c, visitFilter, customMinVisits);
         const matchVip = activeCrmTab !== "vip" || (c.total_visits || 0) >= 5;
         const matchTimeframe = isCustomerInTimeframe(c, timeframeFilter);
 
-        return matchSearch && matchGender && matchVip && matchTimeframe;
+        return matchSearch && matchGender && matchVisits && matchVip && matchTimeframe;
       })
       .sort((a, b) => {
         if (sortBy === "spent") return (b.total_spent || 0) - (a.total_spent || 0);
@@ -272,6 +290,8 @@ export function CustomerDirectory() {
     unifiedCustomers,
     searchQuery,
     genderFilter,
+    visitFilter,
+    customMinVisits,
     sortBy,
   ]);
 
@@ -904,17 +924,21 @@ export function CustomerDirectory() {
           )}
 
           {/* GENDER TABS */}
-          <div className="flex items-center bg-zinc-950 p-0.5 rounded-xl border border-zinc-800">
+          <div className="flex items-center bg-zinc-950 p-0.5 rounded-xl border border-zinc-800 overflow-x-auto">
             {[
               { id: "all", label: "All" },
-              { id: "female", label: "👩 Female" },
-              { id: "male", label: "👨 Male" },
-              { id: "other", label: "⚧ Other" },
+              { id: "female", label: `👩 Female (${stats.femaleClients})` },
+              { id: "male", label: `👨 Male (${stats.maleClients})` },
+              { id: "other", label: `⚧ Other${stats.otherClients > 0 ? ` (${stats.otherClients})` : ""}` },
+              ...(stats.unspecifiedClients > 0
+                ? [{ id: "unspecified", label: `👤 Unspecified (${stats.unspecifiedClients})` }]
+                : []),
             ].map((g) => (
               <button
                 key={g.id}
+                type="button"
                 onClick={() => setGenderFilter(g.id)}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                   genderFilter === g.id
                     ? "bg-purple-600 text-white shadow-sm font-black"
                     : "text-zinc-400 hover:text-white"
@@ -923,6 +947,35 @@ export function CustomerDirectory() {
                 {g.label}
               </button>
             ))}
+          </div>
+
+          {/* NO. OF VISITS FILTER */}
+          <div className="flex items-center gap-1.5 bg-zinc-950 px-2.5 py-1 rounded-xl border border-zinc-800 h-9">
+            <span className="text-[11px] text-zinc-400 font-bold whitespace-nowrap">Visits:</span>
+            <select
+              aria-label="Filter by number of visits"
+              value={visitFilter}
+              onChange={(e) => setVisitFilter(e.target.value as CustomerVisitFilter)}
+              className="bg-transparent text-xs text-zinc-200 font-bold focus:outline-none cursor-pointer"
+            >
+              <option value="all" className="bg-zinc-950">All Visits</option>
+              <option value="2+" className="bg-zinc-950">2+ Visits (Repeat · {stats.repeatClients})</option>
+              <option value="1" className="bg-zinc-950">1 Visit (First-Time)</option>
+              <option value="3+" className="bg-zinc-950">3+ Visits</option>
+              <option value="5+" className="bg-zinc-950">5+ Visits (VIP · {stats.vipClients})</option>
+              <option value="0" className="bg-zinc-950">0 Visits</option>
+              <option value="custom" className="bg-zinc-950">Custom (Min N+)</option>
+            </select>
+            {visitFilter === "custom" && (
+              <input
+                type="number"
+                min={0}
+                value={customMinVisits}
+                onChange={(e) => setCustomMinVisits(Math.max(0, Number(e.target.value) || 0))}
+                aria-label="Minimum number of visits"
+                className="w-12 h-6 px-1.5 text-xs bg-zinc-900 border border-zinc-700 rounded-md text-white font-mono text-center focus:outline-none focus:ring-1 focus:ring-purple-500"
+              />
+            )}
           </div>
 
           {/* SORT DROPDOWN (ONLY IN ALL/VIP TAB) */}
@@ -943,11 +996,28 @@ export function CustomerDirectory() {
           )}
 
           {/* DYNAMIC RESULT COUNT BADGE ON THE SIDE */}
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-950/60 border border-purple-500/40 text-xs font-bold text-purple-200 shrink-0">
-            <Users className="h-3.5 w-3.5 text-purple-400" />
-            <span>Count:</span>
-            <span className="text-white font-black font-mono text-sm">{displayItems.length}</span>
-            <span className="text-zinc-500 text-[10px] font-normal">/ {unifiedCustomers.length}</span>
+          <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-950/60 border border-purple-500/40 text-xs font-bold text-purple-200 shrink-0 h-9">
+              <Users className="h-3.5 w-3.5 text-purple-400" />
+              <span>Count:</span>
+              <span className="text-white font-black font-mono text-sm">{displayItems.length}</span>
+              <span className="text-zinc-500 text-[10px] font-normal">/ {unifiedCustomers.length}</span>
+            </div>
+
+            {(genderFilter !== "all" || visitFilter !== "all" || timeframeFilter !== "all" || searchQuery.trim() !== "") && (
+              <button
+                type="button"
+                onClick={() => {
+                  setGenderFilter("all");
+                  setVisitFilter("all");
+                  setTimeframeFilter("all");
+                  setSearchQuery("");
+                }}
+                className="text-[11px] text-zinc-400 hover:text-white px-2.5 py-1 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 transition-colors cursor-pointer h-9"
+              >
+                Reset
+              </button>
+            )}
           </div>
         </div>
       </div>
