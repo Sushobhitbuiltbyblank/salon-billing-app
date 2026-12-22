@@ -197,10 +197,10 @@ export function Navbar() {
               window.open(url, "_blank", "noopener,noreferrer");
             }}
             className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500/20 via-pink-500/20 to-purple-500/20 hover:from-amber-500/30 hover:via-pink-500/30 hover:to-purple-500/30 text-amber-300 border border-amber-500/30 text-xs font-bold shadow-sm transition-all cursor-pointer group shrink-0"
-            title="L'Oréal Day Event (Concluded - Opens in new tab)"
+            title="Spin the Wheel (Opens in new tab)"
           >
             <Sparkles className="h-3.5 w-3.5 text-amber-400 group-hover:rotate-12 transition-transform" />
-            <span className="hidden sm:inline">L&apos;Oréal Day</span>
+            <span className="hidden sm:inline">Spin the Wheel</span>
             <ExternalLink className="h-3 w-3 opacity-60 ml-0.5" />
             <span className="text-[9px] uppercase font-black px-1.5 py-0.5 rounded-full bg-emerald-400/20 border border-emerald-400/40 text-emerald-300 hidden md:inline">
               Event Concluded
@@ -286,7 +286,7 @@ export function Navbar() {
                 </div>
                 <div className="text-left">
                   <div className="text-sm font-bold text-amber-300 flex items-center gap-1.5">
-                    <span>L&apos;Oréal Day Event</span>
+                    <span>Spin the Wheel</span>
                     <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/30 text-emerald-300">
                       Concluded
                     </span>

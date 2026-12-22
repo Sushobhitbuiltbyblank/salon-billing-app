@@ -319,10 +319,7 @@ export function ThermalReceipt({
                   <span>
                     {loyaltySummary.isExpired
                       ? "0 pts (Expired)"
-                      : `${loyaltySummary.remainingBalance.toLocaleString("en-IN")} pts (${formatCurrency(
-                          loyaltySummary.remainingRupeeValue,
-                          settings.currency_symbol
-                        )})`}
+                      : `${loyaltySummary.remainingBalance.toLocaleString("en-IN")} pts`}
                   </span>
                 </div>
                 {loyaltySummary.expiryDate && !loyaltySummary.isExpired && (

@@ -309,7 +309,8 @@ describe("Loyalty Points Program Business Logic", () => {
     expect(text).toContain("WOOHOO! BELEZIA LOYALTY REWARDS");
     expect(text).toContain("+950 pts");
     expect(text).toContain("1,150 pts");
-    expect(text).toContain("57.50");
+    expect(text).not.toContain("Worth");
+    expect(text).not.toContain("57.50");
     expect(text).toContain("20 Feb 2027");
     expect(text).toContain("Loyalty Redeemed (-1000 pts): -₹50.00");
   });

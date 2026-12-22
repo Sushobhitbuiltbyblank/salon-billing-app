@@ -187,11 +187,6 @@ export function generateWhatsAppMessageText(
     0,
     Math.round(Number(loyaltySummary?.remainingBalance ?? pointsEarned) || 0)
   );
-  const pointVal = Number(loyaltySummary?.pointValueInr ?? invoice.point_value_snapshot ?? 0.05);
-  const remainingRupeeValue =
-    loyaltySummary?.remainingRupeeValue !== undefined
-      ? loyaltySummary.remainingRupeeValue
-      : Math.round(remainingBalance * pointVal * 100) / 100;
   const expiryText = loyaltySummary?.expiryDate
     ? formatLoyaltyDate(loyaltySummary.expiryDate)
     : null;
@@ -220,7 +215,7 @@ export function generateWhatsAppMessageText(
       );
     }
     lines.push(
-      `💎 *Remaining Point Balance:* *${remainingBalance.toLocaleString("en-IN")} pts* (Worth ${settings.currency_symbol}${remainingRupeeValue.toFixed(2)}! 💰)`
+      `💎 *Remaining Point Balance:* *${remainingBalance.toLocaleString("en-IN")} pts!* ✨`
     );
     if (expiryText) {
       lines.push(
