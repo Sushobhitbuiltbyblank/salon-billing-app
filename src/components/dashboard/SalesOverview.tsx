@@ -19,8 +19,15 @@ import {
   ShoppingBag,
   Package,
   Loader2,
+  Gift,
+  Coins,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
+import {
+  buildDailyLoyaltySummary,
+  computeActiveLoyaltyLiability,
+} from "@/lib/loyaltyUtils";
+import { getTodayDateString } from "@/lib/membershipUtils";
 import {
   getInvoiceRealizationFactor,
   calculateInvoiceProductSaleTotal,
@@ -55,6 +62,9 @@ export function SalesOverview({ onOpenAnalytics }: { onOpenAnalytics?: () => voi
     loadInvoicesForDateRange,
     fetchAnalyticsData,
     quarterWindowStartIso,
+    loyaltyTransactions,
+    customerLoyalty,
+    loyaltySettings,
   } = useApp();
   const [timeframe, setTimeframe] = useState<"today" | "week" | "month" | "select_month" | "all">("today");
   const [selectedMonthKey, setSelectedMonthKey] = useState<string>(() => {
@@ -263,6 +273,14 @@ export function SalesOverview({ onOpenAnalytics }: { onOpenAnalytics?: () => voi
     });
     return counts;
   }, [filteredInvoices]);
+
+  // Compact Daily Loyalty Metrics for Dashboard
+  const loyaltyDashboardMetrics = useMemo(() => {
+    const today = getTodayDateString();
+    const todaySummary = buildDailyLoyaltySummary(loyaltyTransactions, today, today);
+    const liability = computeActiveLoyaltyLiability(customerLoyalty, loyaltySettings.point_value_inr);
+    return { todaySummary, liability };
+  }, [loyaltyTransactions, customerLoyalty, loyaltySettings.point_value_inr]);
 
   // Top Items Breakdown (Services vs Products)
   const { topServices, topProducts } = useMemo(() => {
@@ -482,6 +500,59 @@ export function SalesOverview({ onOpenAnalytics }: { onOpenAnalytics?: () => voi
             <span>{profitMargin}% net margin</span>
           </div>
         </Card>
+      </div>
+
+      {/* COMPACT DAILY LOYALTY SUMMARY STRIP */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="p-3.5 rounded-2xl border border-emerald-500/20 bg-zinc-900/75 flex items-center justify-between gap-3">
+          <div>
+            <span className="text-[11px] font-semibold text-zinc-400 block">Today&apos;s Points Provided</span>
+            <div className="text-lg font-black text-emerald-400 font-mono mt-0.5">
+              +{loyaltyDashboardMetrics.todaySummary.totalEarned.toLocaleString("en-IN")} pts
+            </div>
+            <span className="text-[10px] text-zinc-500 font-mono">
+              Value: {formatCurrency(loyaltyDashboardMetrics.todaySummary.totalEarnValue, settings.currency_symbol)}
+            </span>
+          </div>
+          <div className="h-8 w-8 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0">
+            <Gift className="h-4 w-4" />
+          </div>
+        </div>
+
+        <div className="p-3.5 rounded-2xl border border-amber-500/20 bg-zinc-900/75 flex items-center justify-between gap-3">
+          <div>
+            <span className="text-[11px] font-semibold text-zinc-400 block">Today&apos;s Points Utilized</span>
+            <div className="text-lg font-black text-amber-300 font-mono mt-0.5">
+              {loyaltyDashboardMetrics.todaySummary.totalUsed.toLocaleString("en-IN")} pts
+            </div>
+            <span className="text-[10px] text-zinc-500 font-mono">
+              Saved: {formatCurrency(loyaltyDashboardMetrics.todaySummary.totalRedeemValue, settings.currency_symbol)}
+            </span>
+          </div>
+          <div className="h-8 w-8 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center shrink-0">
+            <Coins className="h-4 w-4" />
+          </div>
+        </div>
+
+        <div className="p-3.5 rounded-2xl border border-purple-500/20 bg-zinc-900/75 flex items-center justify-between gap-3">
+          <div>
+            <span className="text-[11px] font-semibold text-zinc-400 block">Active Points Liability</span>
+            <div className="text-lg font-black text-purple-300 font-mono mt-0.5">
+              {loyaltyDashboardMetrics.liability.totalActivePoints.toLocaleString("en-IN")} pts
+            </div>
+            <span className="text-[10px] text-zinc-500 font-mono">
+              {formatCurrency(loyaltyDashboardMetrics.liability.totalLiabilityInr, settings.currency_symbol)} (
+              {loyaltyDashboardMetrics.liability.activeCustomersCount} active)
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab("loyalty")}
+            className="text-[11px] font-bold text-purple-300 hover:text-white bg-purple-950/60 hover:bg-purple-900/70 border border-purple-700/60 px-2.5 py-1.5 rounded-xl transition-colors cursor-pointer shrink-0"
+          >
+            Loyalty Hub →
+          </button>
+        </div>
       </div>
 
       {/* SECOND ROW: PAYMENT BREAKDOWN & TOP ITEMS (TREATMENTS vs RETAIL PRODUCTS) */}

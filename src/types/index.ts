@@ -19,7 +19,7 @@ export type PaymentMode = 'cash' | 'card' | 'upi' | 'split';
 export type InvoiceStatus = 'paid' | 'pending' | 'void';
 export type DiscountType = 'flat' | 'percentage';
 export type UserRole = 'admin' | 'receptionist';
-export type AppTab = 'pos' | 'customers' | 'staff' | 'expenses' | 'history' | 'admin' | 'settings' | 'lucky_wheel' | 'memberships';
+export type AppTab = 'pos' | 'customers' | 'staff' | 'expenses' | 'history' | 'admin' | 'settings' | 'lucky_wheel' | 'memberships' | 'loyalty';
 
 export interface AppUser {
   id: string;
@@ -205,6 +205,13 @@ export interface Invoice {
   notes?: string;
   created_at: string;
   items: InvoiceItem[];
+  // Loyalty program historical snapshots
+  eligible_service_amount?: number;
+  points_earned?: number;
+  points_used?: number;
+  loyalty_discount_amount?: number;
+  point_value_snapshot?: number;
+  expiry_days_snapshot?: number;
 }
 
 export interface Expense {
@@ -280,4 +287,54 @@ export interface MembershipStatusResult {
   status: 'active' | 'expired' | 'none';
   membership: MembershipRecord | null;
   isActive: boolean;
+}
+
+export interface LoyaltySettings {
+  id: string;
+  points_per_rupee: number;
+  point_value_inr: number;
+  expiry_days: number;
+  max_redeem_percent: number;
+  min_points_for_reminder: number;
+  exclude_memberships_and_products: boolean;
+  is_active: boolean;
+  updated_at?: string;
+}
+
+export interface CustomerLoyalty {
+  customer_id: string;
+  points_balance: number;
+  total_points_earned: number;
+  total_points_used: number;
+  last_visit_date?: string | null; // YYYY-MM-DD
+  expiry_date?: string | null; // YYYY-MM-DD
+  updated_at?: string;
+}
+
+export type LoyaltyTxType = 'earn' | 'redeem' | 'reversal' | 'expire' | 'adjust';
+
+export interface LoyaltyTransaction {
+  id: string;
+  customer_id: string;
+  invoice_id?: string | null;
+  tx_type: LoyaltyTxType;
+  points: number; // positive for earn/reversal-of-redeem, negative for redeem/expire/reversal-of-earn
+  rupee_value: number;
+  note?: string | null;
+  created_at: string;
+}
+
+export type WhatsAppReminderType = 'bill_summary' | 'expiry_15d' | 'expiry_7d' | 'expiry_1d';
+export type WhatsAppReminderStatus = 'sent' | 'failed';
+
+export interface WhatsAppReminderLog {
+  id: string;
+  customer_id: string;
+  reminder_type: WhatsAppReminderType;
+  invoice_id?: string | null;
+  points_snapshot: number;
+  expiry_date_snapshot?: string | null;
+  status: WhatsAppReminderStatus;
+  meta_message_id?: string | null;
+  sent_at: string;
 }

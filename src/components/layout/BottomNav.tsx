@@ -12,6 +12,7 @@ import {
   Shield,
   Sparkles,
   CreditCard,
+  Gift,
 } from "lucide-react";
 
 export function BottomNav() {
@@ -28,6 +29,7 @@ export function BottomNav() {
     { id: "staff", label: "Staff", icon: Users },
     { id: "customers", label: "Clients", icon: UserCheck },
     { id: "memberships", label: "Members", icon: CreditCard },
+    { id: "loyalty", label: "Loyalty", icon: Gift },
     { id: "lucky_wheel", label: "Lucky Wheel", icon: Sparkles },
     { id: "admin", label: "Admin", icon: Package },
   ];

@@ -7,7 +7,9 @@ import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter } fr
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { SplitStaffModal } from "@/components/billing/SplitStaffModal";
+import { LoyaltyRedemptionControl } from "@/components/billing/LoyaltyRedemptionControl";
 import { calculateItemTotal, calculateInvoiceTotals } from "@/lib/calculations";
+import { calculateLoyaltyForBill, findCustomerLoyalty } from "@/lib/loyaltyUtils";
 import { formatCurrency, formatDate, generateUUID } from "@/lib/utils";
 import {
   FileEdit,
@@ -47,6 +49,8 @@ export function EditInvoiceModal() {
     staff,
     settings,
     invoices,
+    customerLoyalty,
+    loyaltySettings,
   } = useApp();
 
   // Local form state
@@ -63,6 +67,8 @@ export function EditInvoiceModal() {
   const [splitCard, setSplitCard] = useState<number>(0);
   const [status, setStatus] = useState<InvoiceStatus>("paid");
   const [notes, setNotes] = useState("");
+  const [utilizePoints, setUtilizePoints] = useState(false);
+  const [requestedPoints, setRequestedPoints] = useState<number | undefined>(undefined);
 
   // Catalog item adder
   const [selectedCatalogId, setSelectedCatalogId] = useState("");
@@ -155,8 +161,63 @@ export function EditInvoiceModal() {
       setSplitCard(editingInvoice.payment_breakdown?.card || 0);
       setStatus(editingInvoice.status || "paid");
       setNotes(editingInvoice.notes || "");
+      const origUsed = Math.max(0, Math.round(Number(editingInvoice.points_used) || 0));
+      setUtilizePoints(origUsed > 0);
+      setRequestedPoints(origUsed > 0 ? origUsed : undefined);
     }
   }, [editingInvoice, catalog, customers]);
+
+  const matchedLoyaltyRecord = useMemo(() => {
+    if (!editingInvoice) return null;
+    return findCustomerLoyalty(
+      { id: editingInvoice.customer_id, phone: customerPhone || editingInvoice.customer_phone },
+      customerLoyalty,
+      customers
+    );
+  }, [editingInvoice, customerPhone, customerLoyalty, customers]);
+
+  const preEditLoyaltySnapshot = useMemo(() => {
+    if (!editingInvoice) return null;
+    const currentBal = matchedLoyaltyRecord?.points_balance ?? 0;
+    const origUsed = Math.max(0, Math.round(Number(editingInvoice.points_used) || 0));
+    const origEarned = Math.max(0, Math.round(Number(editingInvoice.points_earned) || 0));
+    const restoredBal = Math.max(origUsed, currentBal + origUsed - origEarned);
+    return {
+      points_balance: restoredBal,
+      expiry_date: null,
+    };
+  }, [editingInvoice, matchedLoyaltyRecord]);
+
+  const hasLinkedLoyaltyCustomer = Boolean(
+    matchedLoyaltyRecord ||
+      editingInvoice?.customer_id ||
+      (customerPhone && customerPhone.replace(/\D/g, "").length >= 7)
+  );
+
+  const loyaltyCalc = useMemo(() => {
+    return calculateLoyaltyForBill({
+      items,
+      discountType,
+      discountValue,
+      loyaltySettings,
+      customerLoyalty: preEditLoyaltySnapshot,
+      utilizePoints: utilizePoints && hasLinkedLoyaltyCustomer && status !== "void",
+      requestedPointsToUse: requestedPoints,
+      pointValueOverride: editingInvoice?.point_value_snapshot ?? loyaltySettings.point_value_inr,
+      expiryDaysOverride: editingInvoice?.expiry_days_snapshot ?? loyaltySettings.expiry_days,
+    });
+  }, [
+    items,
+    discountType,
+    discountValue,
+    loyaltySettings,
+    preEditLoyaltySnapshot,
+    utilizePoints,
+    hasLinkedLoyaltyCustomer,
+    status,
+    requestedPoints,
+    editingInvoice,
+  ]);
 
   // Recalculate totals
   const totals = useMemo(() => {
@@ -164,10 +225,18 @@ export function EditInvoiceModal() {
       items,
       discountType,
       discountValue,
+      loyaltyDiscountAmount: loyaltyCalc.loyaltyDiscountAmount,
       taxEnabled: settings.tax_enabled,
       taxRate: settings.tax_rate,
     });
-  }, [items, discountType, discountValue, settings.tax_enabled, settings.tax_rate]);
+  }, [
+    items,
+    discountType,
+    discountValue,
+    loyaltyCalc.loyaltyDiscountAmount,
+    settings.tax_enabled,
+    settings.tax_rate,
+  ]);
 
   if (!editingInvoice) return null;
 
@@ -549,6 +618,12 @@ export function EditInvoiceModal() {
         discount_amount: totals.discountAmount,
         discount_type: discountType,
         discount_value: discountValue,
+        eligible_service_amount: linkedCustomerId && status !== "void" ? loyaltyCalc.eligibleServiceAmount : 0,
+        points_earned: linkedCustomerId && status !== "void" ? loyaltyCalc.pointsEarned : 0,
+        points_used: linkedCustomerId && status !== "void" ? loyaltyCalc.pointsUsed : 0,
+        loyalty_discount_amount: linkedCustomerId && status !== "void" ? loyaltyCalc.loyaltyDiscountAmount : 0,
+        point_value_snapshot: loyaltyCalc.pointValueSnapshot,
+        expiry_days_snapshot: loyaltyCalc.expiryDaysSnapshot,
         tax_amount: totals.taxAmount,
         tax_rate: settings.tax_enabled ? settings.tax_rate : 0,
         grand_total: totals.grandTotal,
@@ -1215,6 +1290,29 @@ export function EditInvoiceModal() {
                   <span>Total Discount:</span>
                   <span className="font-mono font-semibold">
                     -{formatCurrency(totals.discountAmount, settings.currency_symbol)}
+                  </span>
+                </div>
+              )}
+
+              {status !== "void" && (
+                <LoyaltyRedemptionControl
+                  loyaltyCalc={loyaltyCalc}
+                  utilizeLoyaltyPoints={utilizePoints}
+                  onToggleUtilize={setUtilizePoints}
+                  requestedLoyaltyPoints={requestedPoints}
+                  onChangeRequestedPoints={setRequestedPoints}
+                  hasCustomerIdentity={hasLinkedLoyaltyCustomer}
+                  isProgramActive={loyaltySettings.is_active}
+                  expiryDate={matchedLoyaltyRecord?.expiry_date}
+                  currencySymbol={settings.currency_symbol}
+                />
+              )}
+
+              {loyaltyCalc.loyaltyDiscountAmount > 0 && status !== "void" && (
+                <div className="flex items-center justify-between text-amber-300">
+                  <span>Loyalty Redeemed (-{loyaltyCalc.pointsUsed} pts):</span>
+                  <span className="font-mono font-semibold">
+                    -{formatCurrency(loyaltyCalc.loyaltyDiscountAmount, settings.currency_symbol)}
                   </span>
                 </div>
               )}

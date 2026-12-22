@@ -16,8 +16,9 @@ export function calculateInvoiceTotals(params: {
   discountValue: number;
   taxEnabled: boolean;
   taxRate: number;
+  loyaltyDiscountAmount?: number;
 }) {
-  const { items, discountType, discountValue, taxEnabled, taxRate } = params;
+  const { items, discountType, discountValue, taxEnabled, taxRate, loyaltyDiscountAmount = 0 } = params;
 
   // Breakdown by item type: Services & Packages vs Retail Products
   const servicesSubtotal = items
@@ -40,14 +41,19 @@ export function calculateInvoiceTotals(params: {
     discountAmount = Math.min(subtotal, Math.max(0, discountValue));
   }
 
+  const safeLoyaltyDiscount = Math.min(
+    Math.max(0, subtotal - discountAmount),
+    Math.max(0, Number(loyaltyDiscountAmount) || 0)
+  );
+
   // Taxable amount
-  const taxableAmount = Math.max(0, subtotal - discountAmount);
+  const taxableAmount = Math.max(0, subtotal - discountAmount - safeLoyaltyDiscount);
 
   // Tax calculation
   const taxAmount = taxEnabled ? (taxableAmount * Math.max(0, taxRate)) / 100 : 0;
 
   // Grand Total rounded to nearest integer / standard currency
-  const grandTotal = Math.round(taxableAmount + taxAmount);
+  const grandTotal = Math.max(0, Math.round(taxableAmount + taxAmount));
 
   // Proportional net totals after invoice-level discount
   const realizationFactor = subtotal > 0 ? Math.max(0, (subtotal - discountAmount) / subtotal) : 1;
@@ -61,6 +67,7 @@ export function calculateInvoiceTotals(params: {
     servicesNetTotal,
     productsNetTotal,
     discountAmount,
+    loyaltyDiscountAmount: safeLoyaltyDiscount,
     taxableAmount,
     taxAmount,
     grandTotal,

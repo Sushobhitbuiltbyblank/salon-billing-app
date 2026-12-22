@@ -24,6 +24,7 @@ import {
   Menu,
   X,
   ExternalLink,
+  Gift,
 } from "lucide-react";
 import { isSupabaseConfigured } from "@/lib/supabaseClient";
 
@@ -109,6 +110,12 @@ export function Navbar() {
       label: "Memberships",
       description: "Physical Cards & Member Rates",
       icon: CreditCard,
+    },
+    {
+      id: "loyalty",
+      label: "Loyalty",
+      description: "Points Ledger & WhatsApp Reminders",
+      icon: Gift,
     },
     {
       id: "lucky_wheel",

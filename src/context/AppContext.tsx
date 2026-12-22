@@ -20,6 +20,10 @@ import {
   MembershipSettings,
   MembershipServiceRule,
   MembershipRecord,
+  LoyaltySettings,
+  CustomerLoyalty,
+  LoyaltyTransaction,
+  WhatsAppReminderLog,
 } from "@/types";
 import { WheelInventoryItem, SpinLog, DEFAULT_WHEEL_INVENTORY } from "@/types/rewards";
 import { Storage, initStorage, DEFAULT_SETTINGS, DEFAULT_USERS } from "@/lib/storage";
@@ -31,6 +35,7 @@ import {
   seedDefaultMembershipRules,
   generateNextMemberCardId,
 } from "@/lib/membershipUtils";
+import { DEFAULT_LOYALTY_SETTINGS } from "@/lib/loyaltyUtils";
 import { SupabaseSync, getQuarterWindowStart } from "@/lib/supabaseSync";
 import { isSupabaseConfigured } from "@/lib/supabaseClient";
 import { calculateItemTotal } from "@/lib/calculations";
@@ -117,6 +122,10 @@ interface AppContextType {
   setDraftDiscountValue: (val: number) => void;
   draftNotes: string;
   setDraftNotes: (notes: string) => void;
+  utilizeLoyaltyPoints: boolean;
+  setUtilizeLoyaltyPoints: (val: boolean) => void;
+  requestedLoyaltyPoints: number | null;
+  setRequestedLoyaltyPoints: (val: number | null) => void;
 
   // PRINT / RECEIPT MODAL STATE
   printInvoice: Invoice | null;
@@ -206,6 +215,16 @@ interface AppContextType {
   }) => Promise<MembershipRecord>;
   deleteMembership: (membershipId: string) => Promise<void>;
   refreshMemberships: () => Promise<void>;
+
+  // LOYALTY PROGRAM
+  loyaltySettings: LoyaltySettings;
+  customerLoyalty: CustomerLoyalty[];
+  loyaltyTransactions: LoyaltyTransaction[];
+  whatsappReminderLogs: WhatsAppReminderLog[];
+  refreshLoyalty: () => Promise<void>;
+  updateLoyaltySettings: (next: LoyaltySettings) => Promise<LoyaltySettings>;
+  recordInvoiceLoyalty: (invoice: Invoice) => Promise<CustomerLoyalty | null>;
+  sendLoyaltyWhatsApp: (payload: Record<string, any>) => Promise<{ success: boolean; error?: string; messageId?: string }>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -234,6 +253,10 @@ export function AppProvider({
   const [membershipSettings, setMembershipSettings] = useState<MembershipSettings>(DEFAULT_MEMBERSHIP_SETTINGS);
   const [membershipRules, setMembershipRules] = useState<MembershipServiceRule[]>([]);
   const [memberships, setMemberships] = useState<MembershipRecord[]>([]);
+  const [loyaltySettings, setLoyaltySettings] = useState<LoyaltySettings>(DEFAULT_LOYALTY_SETTINGS);
+  const [customerLoyalty, setCustomerLoyalty] = useState<CustomerLoyalty[]>([]);
+  const [loyaltyTransactions, setLoyaltyTransactions] = useState<LoyaltyTransaction[]>([]);
+  const [whatsappReminderLogs, setWhatsappReminderLogs] = useState<WhatsAppReminderLog[]>([]);
 
   const [activeTab, setActiveTab] = useState<AppTab>(initialTab);
 
@@ -243,6 +266,8 @@ export function AppProvider({
   const [draftDiscountType, setDraftDiscountType] = useState<DiscountType>("flat");
   const [draftDiscountValue, setDraftDiscountValue] = useState<number>(0);
   const [draftNotes, setDraftNotes] = useState<string>("");
+  const [utilizeLoyaltyPoints, setUtilizeLoyaltyPoints] = useState<boolean>(false);
+  const [requestedLoyaltyPoints, setRequestedLoyaltyPoints] = useState<number | null>(null);
 
   // PRINT & EDIT & WHATSAPP MODAL
   const [printInvoice, setPrintInvoice] = useState<Invoice | null>(null);
@@ -343,6 +368,10 @@ export function AppProvider({
         Storage.saveMembershipRules(seeded);
       }
       setMemberships(Storage.getMemberships());
+      setLoyaltySettings(Storage.getLoyaltySettings());
+      setCustomerLoyalty(Storage.getCustomerLoyalty());
+      setLoyaltyTransactions(Storage.getLoyaltyTransactions());
+      setWhatsappReminderLogs(Storage.getWhatsAppReminderLogs());
       setPendingSyncCount(Storage.getPendingInvoiceSyncQueue().length);
       setIsOnline(navigator.onLine);
     } else {
@@ -468,6 +497,35 @@ export function AppProvider({
           if (Array.isArray(data.memberships)) {
             setMemberships(data.memberships);
             Storage.saveMemberships(data.memberships);
+          }
+        }
+      }
+    } catch {}
+
+    // 4. Hydrate Loyalty Settings, Balances, Transactions & WhatsApp Logs
+    try {
+      const lRes = await fetch(`/api/loyalty?_t=${Date.now()}`, {
+        cache: "no-store",
+        headers: { "Cache-Control": "no-cache" },
+      });
+      if (lRes.ok) {
+        const lData = await lRes.json();
+        if (lData?.success) {
+          if (lData.settings) {
+            setLoyaltySettings(lData.settings);
+            Storage.saveLoyaltySettings(lData.settings);
+          }
+          if (Array.isArray(lData.customerLoyalty)) {
+            setCustomerLoyalty(lData.customerLoyalty);
+            Storage.saveCustomerLoyalty(lData.customerLoyalty);
+          }
+          if (Array.isArray(lData.transactions)) {
+            setLoyaltyTransactions(lData.transactions);
+            Storage.saveLoyaltyTransactions(lData.transactions);
+          }
+          if (Array.isArray(lData.reminderLogs)) {
+            setWhatsappReminderLogs(lData.reminderLogs);
+            Storage.saveWhatsAppReminderLogs(lData.reminderLogs);
           }
         }
       }
@@ -1072,6 +1130,62 @@ export function AppProvider({
     }
   };
 
+  const applyLoyaltyPayload = useCallback((data: any) => {
+    if (!data) return;
+    if (data.settings) {
+      setLoyaltySettings(data.settings);
+      Storage.saveLoyaltySettings(data.settings);
+    }
+    if (Array.isArray(data.customerLoyalty)) {
+      setCustomerLoyalty(data.customerLoyalty);
+      Storage.saveCustomerLoyalty(data.customerLoyalty);
+    }
+    if (Array.isArray(data.transactions)) {
+      setLoyaltyTransactions(data.transactions);
+      Storage.saveLoyaltyTransactions(data.transactions);
+    }
+    if (Array.isArray(data.reminderLogs)) {
+      setWhatsappReminderLogs(data.reminderLogs);
+      Storage.saveWhatsAppReminderLogs(data.reminderLogs);
+    }
+  }, []);
+
+  const refreshLoyalty = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/loyalty?_t=${Date.now()}`, {
+        cache: "no-store",
+        headers: { "Cache-Control": "no-cache" },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.success) applyLoyaltyPayload(data);
+      }
+    } catch {}
+  }, [applyLoyaltyPayload]);
+
+  const recordInvoiceLoyalty = useCallback(
+    async (inv: Invoice): Promise<CustomerLoyalty | null> => {
+      if (!inv.customer_id || inv.status === "void") return null;
+      try {
+        const res = await fetch("/api/loyalty", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "record_invoice", invoice: inv }),
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.success) {
+          applyLoyaltyPayload(data);
+          return data.customerLoyalty?.find?.((c: CustomerLoyalty) => c.customer_id === inv.customer_id) ||
+            (typeof data.customerLoyalty === "object" && !Array.isArray(data.customerLoyalty)
+              ? data.customerLoyalty
+              : null);
+        }
+      } catch {}
+      return null;
+    },
+    [applyLoyaltyPayload]
+  );
+
   // INVOICE ACTIONS
   const createInvoice = (inv: Invoice): Invoice => {
     // 1. Immediately persist to localStorage and add to offline queue
@@ -1080,19 +1194,24 @@ export function AppProvider({
     setCustomers(Storage.getCustomers());
     setPendingSyncCount(Storage.getPendingInvoiceSyncQueue().length);
 
-    // 2. Attempt immediate push to Supabase if configured
+    // 2. Attempt immediate push to Supabase if configured, then record loyalty ledger
     if (isSupabaseConfigured()) {
       SupabaseSync.createInvoice(created)
-        .then((remoteInv) => {
+        .then(async (remoteInv) => {
           if (remoteInv) {
             Storage.removeFromInvoiceSyncQueue(created.id);
             setPendingSyncCount(Storage.getPendingInvoiceSyncQueue().length);
+            if (created.customer_id && created.status !== "void") {
+              await recordInvoiceLoyalty({ ...created, id: remoteInv.id || created.id });
+            }
             syncIncremental();
           }
         })
         .catch((err) => {
           console.warn("Immediate Supabase invoice sync failed; safely retained in offline queue:", err);
         });
+    } else if (created.customer_id && created.status !== "void") {
+      recordInvoiceLoyalty(created);
     }
     return created;
   };
@@ -1109,15 +1228,35 @@ export function AppProvider({
           Storage.removeFromInvoiceSyncQueue(inv.id);
           setPendingSyncCount(Storage.getPendingInvoiceSyncQueue().length);
         }
+        try {
+          const lRes = await fetch("/api/loyalty", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "reverse_and_reapply_invoice", invoice: inv }),
+          });
+          const lData = await lRes.json().catch(() => null);
+          if (lRes.ok && lData?.success) applyLoyaltyPayload(lData);
+        } catch {}
         await syncIncremental();
       } catch (e) {
         console.warn("Failed to sync invoice update to cloud; safely retained in offline queue:", e);
       }
+    } else {
+      try {
+        const lRes = await fetch("/api/loyalty", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "reverse_and_reapply_invoice", invoice: inv }),
+        });
+        const lData = await lRes.json().catch(() => null);
+        if (lRes.ok && lData?.success) applyLoyaltyPayload(lData);
+      } catch {}
     }
     return updated;
   };
 
   const voidInvoice = async (invoiceId: string) => {
+    const targetInv = Storage.getInvoices().find((i) => i.id === invoiceId || i.invoice_number === invoiceId);
     Storage.voidInvoice(invoiceId);
     setInvoices(Storage.getInvoices());
     setPendingSyncCount(Storage.getPendingInvoiceSyncQueue().length);
@@ -1128,6 +1267,22 @@ export function AppProvider({
           Storage.removeFromInvoiceSyncQueue(invoiceId);
           setPendingSyncCount(Storage.getPendingInvoiceSyncQueue().length);
         }
+        try {
+          const lRes = await fetch("/api/loyalty", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "reverse_invoice",
+              invoiceId: targetInv?.id || invoiceId,
+              invoiceNumber: targetInv?.invoice_number,
+              customerId: targetInv?.customer_id,
+              pointValueSnapshot: targetInv?.point_value_snapshot,
+              reason: "Voided invoice",
+            }),
+          });
+          const lData = await lRes.json().catch(() => null);
+          if (lRes.ok && lData?.success) applyLoyaltyPayload(lData);
+        } catch {}
         await syncIncremental();
       } catch (e) {
         console.warn("Failed to sync void invoice to cloud; safely retained in offline queue:", e);
@@ -1140,13 +1295,35 @@ export function AppProvider({
       alert("Permission Denied: Only Admin can permanently delete invoices.");
       return;
     }
-    // 1. Instantly delete from local state, archive & storage for immediate UI response
+    const targetInv =
+      Storage.getInvoices().find((i) => i.id === invoiceId || i.invoice_number === invoiceId) ||
+      invoices.find((i) => i.id === invoiceId || i.invoice_number === invoiceId);
+
+    // 1. Reverse loyalty ledger entries BEFORE deleting invoice row from Supabase
+    try {
+      const lRes = await fetch("/api/loyalty", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "reverse_invoice",
+          invoiceId: targetInv?.id || invoiceId,
+          invoiceNumber: targetInv?.invoice_number,
+          customerId: targetInv?.customer_id,
+          pointValueSnapshot: targetInv?.point_value_snapshot,
+          reason: "Deleted invoice",
+        }),
+      });
+      const lData = await lRes.json().catch(() => null);
+      if (lRes.ok && lData?.success) applyLoyaltyPayload(lData);
+    } catch {}
+
+    // 2. Instantly delete from local state, archive & storage for immediate UI response
     Storage.deleteInvoice(invoiceId);
     setInvoices(Storage.getInvoices());
     setCustomers(Storage.getCustomers());
     setPendingSyncCount(Storage.getPendingInvoiceSyncQueue().length);
 
-    // 2. Delete from Supabase PostgreSQL
+    // 3. Delete from Supabase PostgreSQL
     if (isSupabaseConfigured()) {
       await SupabaseSync.deleteInvoice(invoiceId);
       await syncIncremental();
@@ -1342,6 +1519,8 @@ export function AppProvider({
     setDraftDiscountType("flat");
     setDraftDiscountValue(0);
     setDraftNotes("");
+    setUtilizeLoyaltyPoints(false);
+    setRequestedLoyaltyPoints(null);
   };
 
   const resetDemoData = () => {
@@ -1418,6 +1597,10 @@ export function AppProvider({
         setDraftDiscountValue,
         draftNotes,
         setDraftNotes,
+        utilizeLoyaltyPoints,
+        setUtilizeLoyaltyPoints,
+        requestedLoyaltyPoints,
+        setRequestedLoyaltyPoints,
         printInvoice,
         setPrintInvoice,
         whatsAppInvoice,
@@ -1463,6 +1646,48 @@ export function AppProvider({
         membershipSettings,
         membershipRules,
         memberships,
+        loyaltySettings,
+        customerLoyalty,
+        loyaltyTransactions,
+        whatsappReminderLogs,
+        refreshLoyalty,
+        updateLoyaltySettings: async (next: LoyaltySettings) => {
+          setLoyaltySettings(next);
+          Storage.saveLoyaltySettings(next);
+          try {
+            const res = await fetch("/api/loyalty", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "save_settings", settings: next }),
+            });
+            const data = await res.json().catch(() => null);
+            if (res.ok && data?.settings) {
+              setLoyaltySettings(data.settings);
+              Storage.saveLoyaltySettings(data.settings);
+              return data.settings;
+            }
+          } catch {}
+          return next;
+        },
+        recordInvoiceLoyalty,
+        sendLoyaltyWhatsApp: async (payload: Record<string, any>) => {
+          try {
+            const res = await fetch("/api/loyalty/whatsapp", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+            });
+            const data = await res.json().catch(() => null);
+            if (data) applyLoyaltyPayload(data);
+            return {
+              success: Boolean(res.ok && data?.success),
+              error: data?.error,
+              messageId: data?.messageId,
+            };
+          } catch (err: any) {
+            return { success: false, error: err?.message || "Network error" };
+          }
+        },
         refreshMemberships: async () => {
           try {
             const res = await fetch(`/api/memberships?_t=${Date.now()}`, {

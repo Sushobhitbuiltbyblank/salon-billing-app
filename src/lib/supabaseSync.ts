@@ -204,6 +204,12 @@ export const SupabaseSync = {
       tax_amount: Number(inv.tax_amount) || 0,
       discount_amount: Number(inv.discount_amount) || 0,
       grand_total: Number(inv.grand_total) || 0,
+      eligible_service_amount: Number(inv.eligible_service_amount) || 0,
+      points_earned: Number(inv.points_earned) || 0,
+      points_used: Number(inv.points_used) || 0,
+      loyalty_discount_amount: Number(inv.loyalty_discount_amount) || 0,
+      point_value_snapshot: inv.point_value_snapshot !== undefined ? Number(inv.point_value_snapshot) : 0.05,
+      expiry_days_snapshot: inv.expiry_days_snapshot !== undefined ? Number(inv.expiry_days_snapshot) : 60,
       items: lineItems,
     };
   },
@@ -850,6 +856,14 @@ export const SupabaseSync = {
         status: safeStatus,
         notes: notesPayload,
         created_at: invoice.created_at || new Date().toISOString(),
+        eligible_service_amount: Number(invoice.eligible_service_amount) || 0,
+        points_earned: Math.max(0, Math.floor(Number(invoice.points_earned) || 0)),
+        points_used: Math.max(0, Math.floor(Number(invoice.points_used) || 0)),
+        loyalty_discount_amount: Number(invoice.loyalty_discount_amount) || 0,
+        point_value_snapshot:
+          invoice.point_value_snapshot !== undefined ? Number(invoice.point_value_snapshot) : 0.05,
+        expiry_days_snapshot:
+          invoice.expiry_days_snapshot !== undefined ? Math.round(Number(invoice.expiry_days_snapshot)) : 60,
       };
 
       let createdInv: any = null;
@@ -1020,6 +1034,14 @@ export const SupabaseSync = {
         payment_breakdown: invoice.payment_breakdown || null,
         status: safeStatus,
         notes: notesPayload,
+        eligible_service_amount: Number(invoice.eligible_service_amount) || 0,
+        points_earned: Math.max(0, Math.floor(Number(invoice.points_earned) || 0)),
+        points_used: Math.max(0, Math.floor(Number(invoice.points_used) || 0)),
+        loyalty_discount_amount: Number(invoice.loyalty_discount_amount) || 0,
+        point_value_snapshot:
+          invoice.point_value_snapshot !== undefined ? Number(invoice.point_value_snapshot) : 0.05,
+        expiry_days_snapshot:
+          invoice.expiry_days_snapshot !== undefined ? Math.round(Number(invoice.expiry_days_snapshot)) : 60,
       };
 
       const { data: updatedInv, error: invError } = await supabase

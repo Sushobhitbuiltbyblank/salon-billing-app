@@ -13,6 +13,11 @@ import {
   checkMembershipPurchaseEligibility,
   isSalonMembershipItem,
 } from "@/lib/membershipUtils";
+import {
+  calculateLoyaltyForBill,
+  findCustomerLoyalty,
+} from "@/lib/loyaltyUtils";
+import { LoyaltyRedemptionControl } from "./LoyaltyRedemptionControl";
 import { Button } from "@/components/ui/button";
 import {
   Receipt,
@@ -37,12 +42,51 @@ export function BillingPos() {
     memberships,
     customers,
     invoices,
+    customerLoyalty,
+    loyaltySettings,
+    utilizeLoyaltyPoints,
+    setUtilizeLoyaltyPoints,
+    requestedLoyaltyPoints,
+    setRequestedLoyaltyPoints,
   } = useApp();
 
   const [isPaymentOpen, setIsPaymentOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<"catalog" | "ticket">("catalog");
 
   const allCustomers = useMemo(() => unifyCustomerList(customers, invoices), [customers, invoices]);
+  const customerLoyaltyRecord = useMemo(
+    () => findCustomerLoyalty(draftCustomer, customerLoyalty, allCustomers),
+    [draftCustomer, customerLoyalty, allCustomers]
+  );
+  const hasCustomerIdentity = Boolean(
+    customerLoyaltyRecord ||
+      draftCustomer?.id ||
+      (draftCustomer?.phone && draftCustomer.phone.replace(/\D/g, "").length >= 7)
+  );
+
+  const loyaltyCalc = useMemo(
+    () =>
+      calculateLoyaltyForBill({
+        items: draftItems,
+        discountType: draftDiscountType,
+        discountValue: draftDiscountValue,
+        loyaltySettings,
+        customerLoyalty: customerLoyaltyRecord,
+        utilizePoints: utilizeLoyaltyPoints && hasCustomerIdentity,
+        requestedPointsToUse: requestedLoyaltyPoints ?? undefined,
+      }),
+    [
+      draftItems,
+      draftDiscountType,
+      draftDiscountValue,
+      loyaltySettings,
+      customerLoyaltyRecord,
+      utilizeLoyaltyPoints,
+      hasCustomerIdentity,
+      requestedLoyaltyPoints,
+    ]
+  );
+
   const hasMembershipProductInCart = useMemo(
     () => draftItems.some((item) => isSalonMembershipItem(item)),
     [draftItems]
@@ -56,11 +100,12 @@ export function BillingPos() {
     });
   }, [hasMembershipProductInCart, draftCustomer, memberships, allCustomers]);
 
-  // Compute live totals
+  // Compute live totals (including loyalty discount when utilized)
   const totals = calculateInvoiceTotals({
     items: draftItems,
     discountType: draftDiscountType,
     discountValue: draftDiscountValue,
+    loyaltyDiscountAmount: loyaltyCalc.loyaltyDiscountAmount,
     taxEnabled: settings.tax_enabled,
     taxRate: settings.tax_rate,
   });
@@ -208,6 +253,20 @@ export function BillingPos() {
 
           {/* CART FOOTER / TOTALS & CHECKOUT ACTIONS */}
           <div className="shrink-0 p-3.5 sm:p-4 border-t border-zinc-800/90 bg-zinc-950/95 space-y-2.5 sm:space-y-3 sticky bottom-0 z-10 shadow-2xl backdrop-blur-md">
+            {draftItems.length > 0 && (
+              <LoyaltyRedemptionControl
+                loyaltyCalc={loyaltyCalc}
+                utilizeLoyaltyPoints={utilizeLoyaltyPoints}
+                onToggleUtilize={setUtilizeLoyaltyPoints}
+                requestedLoyaltyPoints={requestedLoyaltyPoints ?? undefined}
+                onChangeRequestedPoints={(pts) => setRequestedLoyaltyPoints(pts ?? null)}
+                hasCustomerIdentity={hasCustomerIdentity}
+                isProgramActive={loyaltySettings.is_active}
+                expiryDate={customerLoyaltyRecord?.expiry_date}
+                currencySymbol={settings.currency_symbol}
+              />
+            )}
+
             {/* TOTALS MINI SUMMARY */}
             <div className="space-y-1.5 text-xs">
               {totals.productsSubtotal > 0 && (
@@ -245,6 +304,13 @@ export function BillingPos() {
                 <div className="flex justify-between text-rose-400 font-mono">
                   <span>Discount</span>
                   <span>-{formatCurrency(totals.discountAmount, settings.currency_symbol)}</span>
+                </div>
+              )}
+
+              {loyaltyCalc.loyaltyDiscountAmount > 0 && (
+                <div className="flex justify-between text-amber-300 font-mono">
+                  <span>Loyalty Redeemed (-{loyaltyCalc.pointsUsed} pts)</span>
+                  <span>-{formatCurrency(loyaltyCalc.loyaltyDiscountAmount, settings.currency_symbol)}</span>
                 </div>
               )}
 

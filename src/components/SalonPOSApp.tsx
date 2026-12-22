@@ -15,6 +15,7 @@ import { WhatsAppShareModal } from "@/components/invoice/WhatsAppShareModal";
 import { LoginModal } from "@/components/auth/LoginModal";
 import { AdminRewardsManagement } from "@/components/admin/AdminRewardsManagement";
 import { MembershipManager } from "@/components/membership/MembershipManager";
+import { LoyaltyManager } from "@/components/loyalty/LoyaltyManager";
 import { AppTab } from "@/types";
 import { Scissors } from "lucide-react";
 
@@ -32,6 +33,7 @@ function MainContent() {
       {activeTab === "pos" && <BillingPos />}
       {activeTab === "customers" && <CustomerDirectory />}
       {activeTab === "memberships" && <MembershipManager />}
+      {activeTab === "loyalty" && <LoyaltyManager />}
       {activeTab === "staff" && <StaffPerformance />}
       {activeTab === "lucky_wheel" && (
         <div className="py-2">

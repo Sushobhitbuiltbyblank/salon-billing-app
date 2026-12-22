@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { useApp } from "@/context/AppContext";
 import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,11 @@ import {
   getTodayDateString,
   isSalonMembershipItem,
 } from "@/lib/membershipUtils";
+import {
+  calculateLoyaltyForBill,
+  findCustomerLoyalty,
+} from "@/lib/loyaltyUtils";
+import { LoyaltyRedemptionControl } from "./LoyaltyRedemptionControl";
 import { QRCodeSVG } from "qrcode.react";
 import confetti from "canvas-confetti";
 
@@ -58,6 +63,13 @@ export function PaymentModal({ open, onOpenChange }: PaymentModalProps) {
     memberships,
     membershipSettings,
     allotMembership,
+    customerLoyalty,
+    loyaltySettings,
+    utilizeLoyaltyPoints,
+    setUtilizeLoyaltyPoints,
+    requestedLoyaltyPoints,
+    setRequestedLoyaltyPoints,
+    sendLoyaltyWhatsApp,
   } = useApp();
 
   const [paymentMode, setPaymentMode] = useState<PaymentMode>("upi");
@@ -69,11 +81,51 @@ export function PaymentModal({ open, onOpenChange }: PaymentModalProps) {
     card: 0,
   });
 
+  const allCustomersList = useMemo(
+    () => unifyCustomerList(customers, invoices),
+    [customers, invoices]
+  );
+
+  const customerLoyaltyRecord = useMemo(
+    () => findCustomerLoyalty(draftCustomer, customerLoyalty, allCustomersList),
+    [draftCustomer, customerLoyalty, allCustomersList]
+  );
+
+  const hasCustomerIdentity = Boolean(
+    customerLoyaltyRecord ||
+      draftCustomer?.id ||
+      normalizePhoneNumber(draftCustomer?.phone).length >= 7
+  );
+
+  const loyaltyCalc = useMemo(
+    () =>
+      calculateLoyaltyForBill({
+        items: draftItems,
+        discountType: draftDiscountType,
+        discountValue: draftDiscountValue,
+        loyaltySettings,
+        customerLoyalty: customerLoyaltyRecord,
+        utilizePoints: utilizeLoyaltyPoints && hasCustomerIdentity,
+        requestedPointsToUse: requestedLoyaltyPoints ?? undefined,
+      }),
+    [
+      draftItems,
+      draftDiscountType,
+      draftDiscountValue,
+      loyaltySettings,
+      customerLoyaltyRecord,
+      utilizeLoyaltyPoints,
+      hasCustomerIdentity,
+      requestedLoyaltyPoints,
+    ]
+  );
+
   // Calculate totals
   const totals = calculateInvoiceTotals({
     items: draftItems,
     discountType: draftDiscountType,
     discountValue: draftDiscountValue,
+    loyaltyDiscountAmount: loyaltyCalc.loyaltyDiscountAmount,
     taxEnabled: settings.tax_enabled,
     taxRate: settings.tax_rate,
   });
@@ -243,6 +295,11 @@ export function PaymentModal({ open, onOpenChange }: PaymentModalProps) {
       finalNotes = finalNotes?.trim() ? `${finalNotes.trim()} • ${cardNote}` : cardNote;
     }
 
+    const effectiveEligibleAmount = savedCustomerId ? loyaltyCalc.eligibleServiceAmount : 0;
+    const effectivePointsUsed = savedCustomerId ? loyaltyCalc.pointsUsed : 0;
+    const effectiveLoyaltyDiscount = savedCustomerId ? loyaltyCalc.loyaltyDiscountAmount : 0;
+    const effectivePointsEarned = savedCustomerId ? loyaltyCalc.pointsEarned : 0;
+
     const newInvoice: Invoice = {
       id: generateUUID(),
       invoice_number: invoiceNumber,
@@ -255,6 +312,12 @@ export function PaymentModal({ open, onOpenChange }: PaymentModalProps) {
       discount_amount: totals.discountAmount,
       discount_type: draftDiscountType,
       discount_value: draftDiscountValue,
+      eligible_service_amount: effectiveEligibleAmount,
+      points_earned: effectivePointsEarned,
+      points_used: effectivePointsUsed,
+      loyalty_discount_amount: effectiveLoyaltyDiscount,
+      point_value_snapshot: loyaltyCalc.pointValueSnapshot,
+      expiry_days_snapshot: loyaltyCalc.expiryDaysSnapshot,
       tax_amount: totals.taxAmount,
       tax_rate: settings.tax_enabled ? settings.tax_rate : 0,
       grand_total: totals.grandTotal,
@@ -271,6 +334,30 @@ export function PaymentModal({ open, onOpenChange }: PaymentModalProps) {
 
     // Save invoice
     const saved = createInvoice(newInvoice);
+
+    // Non-blocking WhatsApp Cloud API notification for loyalty summary
+    if (
+      savedCustomerId &&
+      cleanPhone.length === 10 &&
+      (effectivePointsEarned > 0 || effectivePointsUsed > 0)
+    ) {
+      const updatedBalance = Math.max(
+        0,
+        loyaltyCalc.usableBalance - effectivePointsUsed + effectivePointsEarned
+      );
+      sendLoyaltyWhatsApp({
+        mode: "bill_summary",
+        customer_id: savedCustomerId,
+        invoice_id: saved.id,
+        phone: cleanPhone,
+        customer_name: saved.customer_name,
+        points_earned: effectivePointsEarned,
+        points_used: effectivePointsUsed,
+        discount_inr: effectiveLoyaltyDiscount,
+        balance: updatedBalance,
+        expiry_date: loyaltyCalc.nextExpiryDate,
+      }).catch(() => {});
+    }
 
     // Trigger celebration confetti
     try {
@@ -492,6 +579,26 @@ export function PaymentModal({ open, onOpenChange }: PaymentModalProps) {
                 </div>
               )}
             </div>
+
+            {/* LOYALTY POINTS REDEMPTION CONTROL */}
+            <LoyaltyRedemptionControl
+              loyaltyCalc={loyaltyCalc}
+              utilizeLoyaltyPoints={utilizeLoyaltyPoints}
+              onToggleUtilize={setUtilizeLoyaltyPoints}
+              requestedLoyaltyPoints={requestedLoyaltyPoints ?? undefined}
+              onChangeRequestedPoints={(pts) => setRequestedLoyaltyPoints(pts ?? null)}
+              hasCustomerIdentity={hasCustomerIdentity}
+              isProgramActive={loyaltySettings.is_active}
+              expiryDate={customerLoyaltyRecord?.expiry_date}
+              currencySymbol={settings.currency_symbol}
+            />
+
+            {loyaltyCalc.loyaltyDiscountAmount > 0 && (
+              <div className="flex justify-between text-[11px] text-amber-300 font-mono">
+                <span>Loyalty Redeemed (-{loyaltyCalc.pointsUsed} pts):</span>
+                <span>-{formatCurrency(loyaltyCalc.loyaltyDiscountAmount, settings.currency_symbol)}</span>
+              </div>
+            )}
 
             {/* TAX (GST) */}
             <div className="flex items-center justify-between text-xs pt-2 border-t border-zinc-900">

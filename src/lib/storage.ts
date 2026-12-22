@@ -13,9 +13,14 @@ import {
   MembershipSettings,
   MembershipServiceRule,
   MembershipRecord,
+  LoyaltySettings,
+  CustomerLoyalty,
+  LoyaltyTransaction,
+  WhatsAppReminderLog,
 } from "@/types";
 import { WheelInventoryItem, DEFAULT_WHEEL_INVENTORY } from "@/types/rewards";
 import { DEFAULT_MEMBERSHIP_SETTINGS, SALON_MEMBERSHIP_ITEM_ID } from "./membershipUtils";
+import { DEFAULT_LOYALTY_SETTINGS } from "./loyaltyUtils";
 import { generateUUID } from "./utils";
 import {
   deduplicateCustomerArray,
@@ -48,6 +53,10 @@ const KEYS = {
   MEMBERSHIP_RULES: `${STORAGE_PREFIX}membership_rules_v1`,
   MEMBERSHIPS: `${STORAGE_PREFIX}memberships_v1`,
   MEMBERSHIP_CATALOG_SEEDED: `${STORAGE_PREFIX}membership_catalog_seeded_v1`,
+  LOYALTY_SETTINGS: `${STORAGE_PREFIX}loyalty_settings_v1`,
+  CUSTOMER_LOYALTY: `${STORAGE_PREFIX}customer_loyalty_v1`,
+  LOYALTY_TRANSACTIONS: `${STORAGE_PREFIX}loyalty_transactions_v1`,
+  WHATSAPP_REMINDER_LOGS: `${STORAGE_PREFIX}whatsapp_reminder_logs_v1`,
   LAST_SYNC: `${STORAGE_PREFIX}last_sync_timestamp`,
   INITIALIZED: `${STORAGE_PREFIX}full_catalog_v5`,
 };
@@ -1843,6 +1852,99 @@ export const Storage = {
     if (typeof window === "undefined") return;
     try {
       localStorage.setItem(KEYS.MEMBERSHIPS, JSON.stringify(memberships));
+    } catch (e) {
+      console.error(e);
+    }
+  },
+
+  // LOYALTY CACHE
+  getLoyaltySettings(): LoyaltySettings {
+    if (typeof window === "undefined") return DEFAULT_LOYALTY_SETTINGS;
+    try {
+      const raw = localStorage.getItem(KEYS.LOYALTY_SETTINGS);
+      if (!raw) return DEFAULT_LOYALTY_SETTINGS;
+      const parsed = JSON.parse(raw);
+      return {
+        ...DEFAULT_LOYALTY_SETTINGS,
+        ...parsed,
+        points_per_rupee: Number(parsed?.points_per_rupee ?? DEFAULT_LOYALTY_SETTINGS.points_per_rupee),
+        point_value_inr: Number(parsed?.point_value_inr ?? DEFAULT_LOYALTY_SETTINGS.point_value_inr),
+        expiry_days: Number(parsed?.expiry_days ?? DEFAULT_LOYALTY_SETTINGS.expiry_days),
+        max_redeem_percent: Number(parsed?.max_redeem_percent ?? DEFAULT_LOYALTY_SETTINGS.max_redeem_percent),
+        min_points_for_reminder: Number(
+          parsed?.min_points_for_reminder ?? DEFAULT_LOYALTY_SETTINGS.min_points_for_reminder
+        ),
+        exclude_memberships_and_products:
+          parsed?.exclude_memberships_and_products !== undefined
+            ? Boolean(parsed.exclude_memberships_and_products)
+            : DEFAULT_LOYALTY_SETTINGS.exclude_memberships_and_products,
+        is_active: parsed?.is_active !== undefined ? Boolean(parsed.is_active) : DEFAULT_LOYALTY_SETTINGS.is_active,
+      };
+    } catch {
+      return DEFAULT_LOYALTY_SETTINGS;
+    }
+  },
+  saveLoyaltySettings(settings: LoyaltySettings): void {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem(KEYS.LOYALTY_SETTINGS, JSON.stringify(settings));
+    } catch (e) {
+      console.error(e);
+    }
+  },
+  getCustomerLoyalty(): CustomerLoyalty[] {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = localStorage.getItem(KEYS.CUSTOMER_LOYALTY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+  saveCustomerLoyalty(list: CustomerLoyalty[]): void {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem(KEYS.CUSTOMER_LOYALTY, JSON.stringify(list));
+    } catch (e) {
+      console.error(e);
+    }
+  },
+  getLoyaltyTransactions(): LoyaltyTransaction[] {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = localStorage.getItem(KEYS.LOYALTY_TRANSACTIONS);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+  saveLoyaltyTransactions(txs: LoyaltyTransaction[]): void {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem(KEYS.LOYALTY_TRANSACTIONS, JSON.stringify(txs.slice(0, 5000)));
+    } catch (e) {
+      console.error(e);
+    }
+  },
+  getWhatsAppReminderLogs(): WhatsAppReminderLog[] {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = localStorage.getItem(KEYS.WHATSAPP_REMINDER_LOGS);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+  saveWhatsAppReminderLogs(logs: WhatsAppReminderLog[]): void {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem(KEYS.WHATSAPP_REMINDER_LOGS, JSON.stringify(logs.slice(0, 2000)));
     } catch (e) {
       console.error(e);
     }

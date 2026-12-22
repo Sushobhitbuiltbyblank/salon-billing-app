@@ -452,6 +452,15 @@ export default function PublicReceiptPage() {
               </div>
             )}
 
+            {(invoice.loyalty_discount_amount || 0) > 0 && (
+              <div className="flex justify-between text-amber-700 font-semibold">
+                <span>Loyalty Redeemed (-{invoice.points_used || 0} pts):</span>
+                <span className="font-mono">
+                  -{formatCurrency(invoice.loyalty_discount_amount || 0, settings.currency_symbol)}
+                </span>
+              </div>
+            )}
+
             {invoice.tax_amount > 0 && (
               <div className="flex justify-between text-zinc-600">
                 <span>GST ({invoice.tax_rate}%):</span>
@@ -465,6 +474,13 @@ export default function PublicReceiptPage() {
                 {formatCurrency(invoice.grand_total, settings.currency_symbol)}
               </span>
             </div>
+
+            {(invoice.points_earned || 0) > 0 && (
+              <div className="flex justify-between text-emerald-700 font-semibold pt-1">
+                <span>Loyalty Points Earned:</span>
+                <span className="font-mono">+{invoice.points_earned} pts</span>
+              </div>
+            )}
           </div>
 
           {/* QR CODE & REVIEW LINKS */}

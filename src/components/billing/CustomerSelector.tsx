@@ -32,9 +32,24 @@ import {
   formatMembershipDate,
   getMembershipStatus,
 } from "@/lib/membershipUtils";
+import {
+  findCustomerLoyalty,
+  formatLoyaltyDate,
+  getLoyaltyBalanceStatus,
+} from "@/lib/loyaltyUtils";
 
 export function CustomerSelector() {
-  const { customers, invoices, draftCustomer, setDraftCustomer, settings, saveCustomer, memberships } = useApp();
+  const {
+    customers,
+    invoices,
+    draftCustomer,
+    setDraftCustomer,
+    settings,
+    saveCustomer,
+    memberships,
+    customerLoyalty,
+    loyaltySettings,
+  } = useApp();
 
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [isAddingDetails, setIsAddingDetails] = useState(false);
@@ -304,6 +319,16 @@ export function CustomerSelector() {
     return getMembershipStatus(record);
   }, [showMembershipBadge, draftCustomer, memberships, allAvailableCustomers]);
 
+  const currentLoyaltyStatus = useMemo(() => {
+    if (!showMembershipBadge) return null;
+    const record = findCustomerLoyalty(
+      matchedCustomer || draftCustomer,
+      customerLoyalty,
+      allAvailableCustomers
+    );
+    return getLoyaltyBalanceStatus(record);
+  }, [showMembershipBadge, matchedCustomer, draftCustomer, customerLoyalty, allAvailableCustomers]);
+
   const [isSavedSuccess, setIsSavedSuccess] = useState(false);
 
   const handleSaveCurrentCustomer = async () => {
@@ -382,6 +407,33 @@ export function CustomerSelector() {
                       className="text-[10px] py-0.5 px-2 bg-zinc-800/90 text-zinc-300 border-zinc-700 font-mono font-semibold"
                     >
                       NORMAL
+                    </Badge>
+                  )
+                )}
+                {currentLoyaltyStatus && (
+                  currentLoyaltyStatus.isExpired ? (
+                    <Badge
+                      variant="outline"
+                      className="text-[10px] py-0.5 px-2 bg-rose-950/50 text-rose-300/90 border-rose-500/30 font-mono font-semibold"
+                    >
+                      <Gift className="h-2.5 w-2.5 mr-1 shrink-0" />
+                      Loyalty: 0 pts (Expired)
+                    </Badge>
+                  ) : (
+                    <Badge
+                      variant="outline"
+                      className="text-[10px] py-0.5 px-2 bg-amber-500/15 text-amber-300 border-amber-500/40 font-mono font-semibold"
+                    >
+                      <Gift className="h-2.5 w-2.5 mr-1 shrink-0" />
+                      Loyalty: {currentLoyaltyStatus.usablePoints.toLocaleString("en-IN")} pts (
+                      {formatCurrency(
+                        currentLoyaltyStatus.usablePoints * loyaltySettings.point_value_inr,
+                        settings.currency_symbol
+                      )}{" "}
+                      value)
+                      {currentLoyaltyStatus.expiryDate
+                        ? ` • Valid till ${formatLoyaltyDate(currentLoyaltyStatus.expiryDate)}`
+                        : ""}
                     </Badge>
                   )
                 )}
@@ -594,7 +646,7 @@ export function CustomerSelector() {
 
         {/* ACTIVE SELECTED CLIENT BADGE (IF LOADED FROM SEARCH OR CRM) */}
         {matchedCustomer && (
-          <div className="p-2.5 rounded-xl bg-purple-950/40 border border-purple-500/40 flex items-center justify-between text-xs sm:text-[11px] animate-in fade-in duration-150">
+          <div className="p-2.5 rounded-xl bg-purple-950/40 border border-purple-500/40 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-[11px] animate-in fade-in duration-150">
             <div className="flex items-center gap-2 min-w-0">
               <UserCheck className="h-4 w-4 text-emerald-400 shrink-0" />
               <div className="truncate">
@@ -610,8 +662,30 @@ export function CustomerSelector() {
                 </span>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0 font-mono text-emerald-400 font-semibold">
-              <span>{formatCurrency(matchedCustomer.total_spent, settings.currency_symbol)}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              {currentLoyaltyStatus && (
+                <span
+                  className={`px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold border ${
+                    currentLoyaltyStatus.isExpired
+                      ? "bg-rose-950/60 text-rose-300/90 border-rose-500/30"
+                      : "bg-amber-950/50 text-amber-300 border-amber-500/30"
+                  }`}
+                >
+                  {currentLoyaltyStatus.isExpired
+                    ? "Loyalty: 0 pts (Expired)"
+                    : `Loyalty: ${currentLoyaltyStatus.usablePoints.toLocaleString("en-IN")} pts (${formatCurrency(
+                        currentLoyaltyStatus.usablePoints * loyaltySettings.point_value_inr,
+                        settings.currency_symbol
+                      )})${
+                        currentLoyaltyStatus.expiryDate
+                          ? ` • Valid till ${formatLoyaltyDate(currentLoyaltyStatus.expiryDate)}`
+                          : ""
+                      }`}
+                </span>
+              )}
+              <span className="font-mono text-emerald-400 font-semibold">
+                {formatCurrency(matchedCustomer.total_spent, settings.currency_symbol)}
+              </span>
             </div>
           </div>
         )}
