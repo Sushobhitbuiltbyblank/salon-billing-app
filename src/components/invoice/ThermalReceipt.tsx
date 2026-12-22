@@ -13,6 +13,7 @@ interface ThermalReceiptProps {
   staffList: Staff[];
   format?: "80mm" | "58mm" | "a4";
   loyaltySummary?: InvoiceLoyaltySummary | null;
+  areaId?: string;
 }
 
 export function ThermalReceipt({
@@ -21,6 +22,7 @@ export function ThermalReceipt({
   staffList,
   format = "80mm",
   loyaltySummary,
+  areaId = "printable-receipt-area",
 }: ThermalReceiptProps) {
   const getStaffName = (id?: string) => {
     if (!id) return null;
@@ -91,7 +93,7 @@ export function ThermalReceipt({
 
   return (
     <div
-      id="printable-receipt-area"
+      id={areaId}
       className="mx-auto bg-white text-black font-mono select-none"
       style={{
         backgroundColor: "#ffffff",

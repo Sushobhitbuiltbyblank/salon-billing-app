@@ -39,6 +39,11 @@ import {
 } from "@/lib/reminderUtils";
 import { getLorealSpinInviteWhatsAppUrl } from "@/lib/whatsapp";
 import {
+  findCustomerLoyalty,
+  getLoyaltyBalanceStatus,
+  formatLoyaltyDate,
+} from "@/lib/loyaltyUtils";
+import {
   UserCheck,
   User,
   Plus,
@@ -92,6 +97,8 @@ export function CustomerDirectory() {
     settings,
     catalog,
     staff,
+    customerLoyalty,
+    loyaltySettings,
     refreshData,
     fetchHistoricalInvoices,
   } = useApp();
@@ -1204,31 +1211,66 @@ export function CustomerDirectory() {
                   </div>
 
                   {/* STATS HIGHLIGHT */}
-                  <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-zinc-900/90 border border-zinc-800/80 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenHistory(cust)}
-                      className="text-left group/visits hover:bg-zinc-800/60 p-1 rounded-lg transition-colors cursor-pointer"
-                      title="Click to view customer invoice history"
-                    >
-                      <span className="text-[10px] text-zinc-400 block uppercase font-bold tracking-wider group-hover/visits:text-purple-300 flex items-center gap-1">
-                        <span>Total Visits</span>
-                        <Receipt className="h-2.5 w-2.5 text-purple-400" />
-                      </span>
-                      <span className="text-sm font-bold text-white group-hover/visits:text-purple-300 underline decoration-purple-500/50">
-                        {cust.total_visits || 0} visits
-                      </span>
-                    </button>
+                  {(() => {
+                    const custLoyalty = findCustomerLoyalty(cust, customerLoyalty, customers);
+                    const loyaltyStatus = getLoyaltyBalanceStatus(custLoyalty);
+                    const rupeeValue =
+                      loyaltyStatus.usablePoints * loyaltySettings.point_value_inr;
+                    return (
+                      <div className="grid grid-cols-3 gap-2 p-2.5 rounded-xl bg-zinc-900/90 border border-zinc-800/80 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenHistory(cust)}
+                          className="text-left group/visits hover:bg-zinc-800/60 p-1 rounded-lg transition-colors cursor-pointer"
+                          title="Click to view customer invoice history"
+                        >
+                          <span className="text-[10px] text-zinc-400 block uppercase font-bold tracking-wider group-hover/visits:text-purple-300 flex items-center gap-1">
+                            <span>Visits</span>
+                            <Receipt className="h-2.5 w-2.5 text-purple-400" />
+                          </span>
+                          <span className="text-sm font-bold text-white group-hover/visits:text-purple-300 underline decoration-purple-500/50">
+                            {cust.total_visits || 0}
+                          </span>
+                        </button>
 
-                    <div className="p-1">
-                      <span className="text-[10px] text-zinc-400 block uppercase font-bold tracking-wider">
-                        Total Spent
-                      </span>
-                      <span className="text-sm font-bold text-emerald-400 font-mono">
-                        {formatCurrency(cust.total_spent || 0, settings.currency_symbol)}
-                      </span>
-                    </div>
-                  </div>
+                        <div className="p-1">
+                          <span className="text-[10px] text-zinc-400 block uppercase font-bold tracking-wider">
+                            Spent
+                          </span>
+                          <span className="text-sm font-bold text-emerald-400 font-mono">
+                            {formatCurrency(cust.total_spent || 0, settings.currency_symbol)}
+                          </span>
+                        </div>
+
+                        <div
+                          className="p-1"
+                          title={
+                            loyaltyStatus.expiryDate
+                              ? `Valid till ${formatLoyaltyDate(loyaltyStatus.expiryDate)}`
+                              : "No active loyalty expiry"
+                          }
+                        >
+                          <span className="text-[10px] text-zinc-400 block uppercase font-bold tracking-wider">
+                            Loyalty Pts
+                          </span>
+                          {loyaltyStatus.isExpired ? (
+                            <span className="text-xs font-bold text-rose-400 font-mono block">
+                              0 pts (Exp)
+                            </span>
+                          ) : (
+                            <>
+                              <span className="text-sm font-bold text-amber-300 font-mono block">
+                                {loyaltyStatus.usablePoints.toLocaleString("en-IN")}
+                              </span>
+                              <span className="text-[10px] text-zinc-400 font-mono block">
+                                {formatCurrency(rupeeValue, settings.currency_symbol)}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* DETAILS: EMAIL, BIRTHDAY, ANNIVERSARY, NOTES */}
                   {(cust.email || cust.birthday || cust.anniversary || cust.notes) && (
@@ -1335,17 +1377,6 @@ export function CustomerDirectory() {
                       </button>
                     </div>
                   )}
-
-                  {/* SEND L'ORÉAL OFFER ON WHATSAPP */}
-                  <Button
-                    size="sm"
-                    onClick={() => handleSendLorealOffer(cust)}
-                    className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl font-bold text-xs bg-gradient-to-r from-purple-700 via-purple-600 to-indigo-600 hover:from-purple-600 hover:to-indigo-500 text-white shadow-sm shadow-purple-900/30 transition-all cursor-pointer border border-purple-500/30"
-                    title="Send personalized L'Oréal Spin Wheel & consultation invite on WhatsApp"
-                  >
-                    <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-                    <span>Send L'Oréal Offer</span>
-                  </Button>
 
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">

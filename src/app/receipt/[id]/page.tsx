@@ -8,30 +8,21 @@ import { CustomerLoyalty, Invoice, LoyaltySettings, SalonSettings, Staff } from 
 import { formatCurrency, formatDate } from "@/lib/utils";
 import {
   DEFAULT_LOYALTY_SETTINGS,
-  formatLoyaltyDate,
   resolveInvoiceLoyaltySummary,
 } from "@/lib/loyaltyUtils";
+import { ThermalReceipt } from "@/components/invoice/ThermalReceipt";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { QRCodeSVG } from "qrcode.react";
 import html2canvas from "html2canvas-pro";
 import jsPDF from "jspdf";
 import {
   Scissors,
   Download,
-  Printer,
   Image as ImageIcon,
-  Share2,
-  CheckCircle2,
-  Calendar,
-  User,
-  Phone,
-  Sparkles,
   Star,
   ExternalLink,
   Loader2,
   AlertCircle,
-  Receipt,
 } from "lucide-react";
 
 export default function PublicReceiptPage() {
@@ -174,16 +165,18 @@ export default function PublicReceiptPage() {
       } as any);
 
       const imgData = canvas.toDataURL("image/png");
-      const imgWidth = 80; // 80mm
+      const receiptFormat = (settings.thermal_width || "80mm") as "80mm" | "58mm" | "a4";
+      const isA4 = receiptFormat === "a4";
+      const imgWidth = isA4 ? 190 : receiptFormat === "58mm" ? 58 : 80;
       const imgHeight = (canvas.height * imgWidth) / canvas.width;
 
       const pdf = new jsPDF({
         orientation: "portrait",
         unit: "mm",
-        format: [imgWidth, Math.max(imgHeight + 10, 100)],
+        format: isA4 ? "a4" : [imgWidth, Math.max(imgHeight + 10, 100)],
       });
 
-      pdf.addImage(imgData, "PNG", 0, 5, imgWidth, imgHeight);
+      pdf.addImage(imgData, "PNG", isA4 ? 10 : 0, isA4 ? 10 : 5, imgWidth, imgHeight);
       pdf.save(`Belezia_Bill_${invoice.invoice_number}.pdf`);
     } catch (err) {
       console.error("PDF generation error:", err);
@@ -242,10 +235,12 @@ export default function PublicReceiptPage() {
     );
   }
 
-  const serviceItems = (invoice.items || []).filter((it) => it.item_type !== "product");
-  const productItems = (invoice.items || []).filter((it) => it.item_type === "product");
-  const servicesSubtotal = serviceItems.reduce((sum, it) => sum + (it.total_price || 0), 0);
-  const productsSubtotal = productItems.reduce((sum, it) => sum + (it.total_price || 0), 0);
+  const receiptFormat = (settings.thermal_width || "80mm") as "80mm" | "58mm" | "a4";
+  const loyaltySummary = resolveInvoiceLoyaltySummary({
+    invoice,
+    directCustomerLoyalty: customerLoyalty,
+    loyaltySettings,
+  });
 
   return (
     <div className="min-h-screen bg-[#09090b] text-white py-6 px-3 flex flex-col items-center justify-center">
@@ -263,306 +258,21 @@ export default function PublicReceiptPage() {
         </Badge>
       </div>
 
-      {/* RENDERED LUXURY BILL CARD */}
-      <div className="w-full max-w-[400px] rounded-3xl overflow-hidden shadow-2xl border border-zinc-700/80 bg-white">
-        <div
-          ref={receiptRef}
-          className="bg-white text-zinc-950 p-6 text-[11px] leading-tight font-sans selection:bg-purple-100"
-          style={{ fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" }}
-        >
-          {/* SALON HEADER */}
-          <div className="text-center pb-4 border-b border-dashed border-zinc-300">
-            <div className="flex items-center justify-center gap-2 mb-1.5">
-              <div className="h-7 w-7 rounded-xl bg-purple-600 text-white flex items-center justify-center">
-                <Scissors className="h-4 w-4 -rotate-45" />
-              </div>
-              <h1 className="font-extrabold text-base tracking-tight text-zinc-950">
-                {settings.salon_name}
-              </h1>
-            </div>
-            <p className="text-[10px] text-zinc-500 italic mb-1">{settings.tagline}</p>
-            <p className="text-[9.5px] text-zinc-600 max-w-[280px] mx-auto leading-relaxed">{settings.address}</p>
-            <p className="text-[9.5px] text-zinc-600 font-mono mt-0.5">📞 {settings.phone}</p>
-            {settings.gst_number && (
-              <p className="text-[9px] text-zinc-500 font-mono mt-0.5">GSTIN: {settings.gst_number}</p>
-            )}
-          </div>
-
-          {/* INVOICE & CLIENT INFO */}
-          <div className="py-3 border-b border-dashed border-zinc-300 space-y-1.5 text-[10px]">
-            <div className="flex justify-between font-mono font-bold">
-              <span>INVOICE #{invoice.invoice_number}</span>
-              <span>{new Date(invoice.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
-            </div>
-            <div className="flex justify-between text-zinc-600">
-              <span>Date: {formatDate(invoice.created_at)}</span>
-              <span className="capitalize font-semibold text-purple-900 bg-purple-50 px-1.5 py-0.5 rounded">
-                Payment: {invoice.payment_mode}
-              </span>
-            </div>
-            <div className="flex justify-between text-zinc-800 pt-0.5">
-              <span>Client: <strong>{invoice.customer_name}</strong></span>
-              {invoice.customer_phone && (
-                <span className="font-mono">{invoice.customer_phone}</span>
-              )}
-            </div>
-          </div>
-
-          {/* ITEMIZED SERVICES & PRODUCTS */}
-          <div className="py-3 border-b border-dashed border-zinc-300">
-            <table className="w-full text-left text-[10px]">
-              <thead>
-                <tr className="text-zinc-500 font-bold border-b border-zinc-200 pb-1 text-[9px] uppercase tracking-wider">
-                  <th className="pb-1.5">Item / Stylist</th>
-                  <th className="pb-1.5 text-center">Qty</th>
-                  <th className="pb-1.5 text-right">Amount</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-100">
-                {(() => {
-                  const renderItemRow = (item: (typeof invoice.items)[0], idx: number) => {
-                    const primaryStaff = staff.find((s) => s.id === item.primary_staff_id)?.name;
-                    const secondaryStaff = item.secondary_staff_id ? staff.find((s) => s.id === item.secondary_staff_id)?.name : null;
-
-                    let staffDisplay = "";
-                    if (item.staff_splits && item.staff_splits.length > 1) {
-                      staffDisplay = item.staff_splits
-                        .map((s) => {
-                          const st = staff.find((staffMember) => staffMember.id === s.staff_id);
-                          return `${st?.name || "Staff"} (₹${s.amount})`;
-                        })
-                        .join(" + ");
-                    } else {
-                      staffDisplay = primaryStaff ? (secondaryStaff ? `${primaryStaff} & ${secondaryStaff}` : primaryStaff) : "";
-                    }
-
-                    let services = item.package_services;
-                    if (
-                      (!services || services.length === 0) &&
-                      (item.item_type === "package" || (item.package_service_ids && item.package_service_ids.length > 0))
-                    ) {
-                      const catalog = typeof window !== "undefined" ? Storage.getCatalog() : [];
-                      const catItem = catalog.find(
-                        (c) => c.id === item.item_id || c.name.toLowerCase().trim() === item.item_name.toLowerCase().trim()
-                      );
-                      if (catItem && catItem.package_service_ids && catItem.package_service_ids.length > 0) {
-                        services = catItem.package_service_ids
-                          .map((sId) => catalog.find((c) => c.id === sId))
-                          .filter(Boolean)
-                          .map((s) => ({
-                            service_id: s!.id,
-                            service_name: s!.name,
-                            price: Math.round(item.unit_price / catItem.package_service_ids!.length),
-                            primary_staff_id: item.primary_staff_id,
-                          }));
-                      }
-                    }
-
-                    const isPkg = item.item_type === "package" || (services && services.length > 0);
-
-                    return (
-                      <tr key={idx}>
-                        <td className="py-1.5 pr-1">
-                          <div className="flex items-center gap-1.5 flex-wrap font-semibold text-zinc-900">
-                            {item.guest_name && (
-                              <span className="text-[8.5px] font-bold px-1.5 py-0.2 rounded bg-cyan-100 text-cyan-900 border border-cyan-300">
-                                👤 {item.guest_name}
-                              </span>
-                            )}
-                            <span>{item.item_name}</span>
-                          </div>
-                          {isPkg && services && services.length > 0 ? (
-                            <div className="text-[8.5px] text-zinc-600 space-y-0.5 mt-0.5">
-                              {services.map((ps, pIdx) => {
-                                const sName = staff.find((s) => s.id === ps.primary_staff_id)?.name || primaryStaff;
-                                return (
-                                  <div key={pIdx}>
-                                    • {ps.guest_name ? `[${ps.guest_name}] ` : ""}{ps.service_name} {sName ? `(Stylist: ${sName})` : ""}: ₹{ps.price}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          ) : (
-                            <div className="text-[9px] text-purple-700 font-medium">
-                              Stylist: {staffDisplay || "Salon Team"}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-1.5 text-center font-mono text-zinc-600">{item.quantity}</td>
-                        <td className="py-1.5 text-right font-mono font-bold text-zinc-900">
-                          {formatCurrency(item.total_price, settings.currency_symbol)}
-                        </td>
-                      </tr>
-                    );
-                  };
-
-                  if (productItems.length > 0 && serviceItems.length > 0) {
-                    return (
-                      <>
-                        <tr className="bg-zinc-100 text-zinc-800 font-bold uppercase text-[9px] tracking-wider">
-                          <td colSpan={3} className="py-1 px-1">
-                            Services
-                          </td>
-                        </tr>
-                        {serviceItems.map((item, idx) => renderItemRow(item, idx))}
-                        <tr className="bg-zinc-100 text-zinc-800 font-bold uppercase text-[9px] tracking-wider">
-                          <td colSpan={3} className="py-1 px-1">
-                            Product
-                          </td>
-                        </tr>
-                        {productItems.map((item, idx) => renderItemRow(item, serviceItems.length + idx))}
-                      </>
-                    );
-                  }
-
-                  return (invoice.items || []).map((item, idx) => renderItemRow(item, idx));
-                })()}
-              </tbody>
-            </table>
-          </div>
-
-          {/* MULTI-PERSON BREAKDOWN IF APPLICABLE */}
-          {(() => {
-            if (!invoice.items) return null;
-            const map = new Map<string, number>();
-            invoice.items.forEach((it) => {
-              if (it.item_type === "package" && it.package_services && it.package_services.length > 0) {
-                const hasSubGuest = it.package_services.some((s) => s.guest_name && s.guest_name.trim());
-                if (hasSubGuest) {
-                  it.package_services.forEach((s) => {
-                    const gName = (s.guest_name || "").trim() || (it.guest_name || "").trim() || (invoice.customer_name || "General");
-                    map.set(gName, (map.get(gName) || 0) + (Number(s.price) || 0));
-                  });
-                  return;
-                }
-              }
-              const gName = (it.guest_name || "").trim() || (invoice.customer_name || "General");
-              map.set(gName, (map.get(gName) || 0) + (Number(it.total_price) || 0));
-            });
-            const breakdown: { name: string; total: number }[] = [];
-            map.forEach((total, name) => breakdown.push({ name, total }));
-            if (breakdown.length <= 1) return null;
-
-            return (
-              <div className="my-2.5 p-2.5 rounded-xl bg-cyan-50/70 border border-cyan-200 text-[10px] space-y-1">
-                <div className="font-bold text-cyan-900 uppercase tracking-wide">
-                  Per-Person Split Summary:
-                </div>
-                <div className="grid grid-cols-2 gap-1.5 pt-0.5">
-                  {breakdown.map((gb, gIdx) => (
-                    <div key={gIdx} className="flex justify-between items-center text-zinc-700 bg-white px-2 py-1 rounded border border-cyan-100 font-medium">
-                      <span>• {gb.name}:</span>
-                      <strong className="text-zinc-900 font-mono">{formatCurrency(gb.total, settings.currency_symbol)}</strong>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            );
-          })()}
-
-          {/* TOTALS & BREAKDOWN */}
-          <div className="py-3 border-b border-dashed border-zinc-300 space-y-1.5 text-[10px]">
-            {productsSubtotal > 0 && (
-              <>
-                <div className="flex justify-between text-zinc-600">
-                  <span>Services Subtotal:</span>
-                  <span className="font-mono">{formatCurrency(servicesSubtotal, settings.currency_symbol)}</span>
-                </div>
-                <div className="flex justify-between text-zinc-600">
-                  <span>Product Subtotal:</span>
-                  <span className="font-mono">{formatCurrency(productsSubtotal, settings.currency_symbol)}</span>
-                </div>
-              </>
-            )}
-            <div className={`flex justify-between ${productsSubtotal > 0 ? "font-bold text-zinc-800" : "text-zinc-600"}`}>
-              <span>Subtotal:</span>
-              <span className="font-mono">{formatCurrency(invoice.subtotal, settings.currency_symbol)}</span>
-            </div>
-
-            {invoice.discount_amount > 0 && (
-              <div className="flex justify-between text-emerald-600 font-semibold">
-                <span>Discount:</span>
-                <span className="font-mono">-{formatCurrency(invoice.discount_amount, settings.currency_symbol)}</span>
-              </div>
-            )}
-
-            {(invoice.loyalty_discount_amount || 0) > 0 && (
-              <div className="flex justify-between text-amber-700 font-semibold">
-                <span>Loyalty Redeemed (-{invoice.points_used || 0} pts):</span>
-                <span className="font-mono">
-                  -{formatCurrency(invoice.loyalty_discount_amount || 0, settings.currency_symbol)}
-                </span>
-              </div>
-            )}
-
-            {invoice.tax_amount > 0 && (
-              <div className="flex justify-between text-zinc-600">
-                <span>GST ({invoice.tax_rate}%):</span>
-                <span className="font-mono">+{formatCurrency(invoice.tax_amount, settings.currency_symbol)}</span>
-              </div>
-            )}
-
-            <div className="flex justify-between items-center text-sm font-black text-zinc-950 pt-2 border-t border-zinc-200">
-              <span>GRAND TOTAL:</span>
-              <span className="font-mono text-purple-900 text-base font-extrabold">
-                {formatCurrency(invoice.grand_total, settings.currency_symbol)}
-              </span>
-            </div>
-
-            {(() => {
-              const summary = resolveInvoiceLoyaltySummary({
-                invoice,
-                directCustomerLoyalty: customerLoyalty,
-                loyaltySettings,
-              });
-              if (!summary.hasLoyaltyActivity) return null;
-              return (
-                <div className="mt-2 pt-2 border-t border-dashed border-amber-300 bg-amber-50/70 px-2.5 py-2 rounded-xl space-y-1 text-[9.5px]">
-                  {summary.pointsEarned > 0 && (
-                    <div className="flex justify-between text-emerald-700 font-bold">
-                      <span>Loyalty Points Earned:</span>
-                      <span className="font-mono">+{summary.pointsEarned.toLocaleString("en-IN")} pts</span>
-                    </div>
-                  )}
-                  <div className="flex justify-between text-amber-900 font-extrabold">
-                    <span>Remaining Loyalty Balance:</span>
-                    <span className="font-mono">
-                      {summary.isExpired
-                        ? "0 pts (Expired)"
-                        : `${summary.remainingBalance.toLocaleString("en-IN")} pts (${formatCurrency(
-                            summary.remainingRupeeValue,
-                            settings.currency_symbol
-                          )})`}
-                    </span>
-                  </div>
-                  {summary.expiryDate && !summary.isExpired && (
-                    <div className="flex justify-between text-zinc-600">
-                      <span>Points Valid Till:</span>
-                      <span className="font-semibold">{formatLoyaltyDate(summary.expiryDate)}</span>
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
-          </div>
-
-          {/* QR CODE & REVIEW LINKS */}
-          <div className="pt-4 text-center space-y-2.5">
-            <div className="flex items-center justify-center gap-3">
-              <div className="p-1.5 bg-white border border-zinc-200 rounded-xl shadow-sm">
-                <QRCodeSVG value={settings.google_review_url || "https://belezia.com"} size={52} />
-              </div>
-              <div className="text-left text-[9px] leading-tight text-zinc-600">
-                <p className="font-bold text-zinc-800 text-[10px]">🌟 Rate Your Experience</p>
-                <p className="text-zinc-500 mt-0.5">Scan QR to review on Google</p>
-                <p className="text-purple-700 font-semibold mt-1">📸 @beleziasalonlaxminagar</p>
-              </div>
-            </div>
-
-            <p className="text-[9.5px] text-zinc-500 italic pt-1">
-              Thank you for choosing {settings.salon_name}! Have a glamorous day ahead! ✨
-            </p>
-          </div>
+      {/* EXACT SAME PRINT RECEIPT RENDERED FOR PDF & IMAGE DOWNLOAD */}
+      <div
+        className={`w-full ${
+          receiptFormat === "a4" ? "max-w-[700px]" : "max-w-[360px]"
+        } rounded-2xl overflow-hidden shadow-2xl border border-zinc-700/80 bg-white`}
+      >
+        <div ref={receiptRef} className="bg-white p-1.5">
+          <ThermalReceipt
+            invoice={invoice}
+            settings={settings}
+            staffList={staff}
+            format={receiptFormat}
+            loyaltySummary={loyaltySummary}
+            areaId="public-printable-receipt-area"
+          />
         </div>
       </div>
 

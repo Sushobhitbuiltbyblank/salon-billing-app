@@ -9,13 +9,8 @@ import {
   Printer,
   CheckCircle,
   MessageCircle,
-  ExternalLink,
-  Trash2,
   FileEdit,
-  Sparkles,
 } from "lucide-react";
-import { generateWhatsAppReceiptUrl } from "@/lib/utils";
-import { getLorealSpinInviteWhatsAppUrl } from "@/lib/whatsapp";
 import { resolveInvoiceLoyaltySummary } from "@/lib/loyaltyUtils";
 
 export function InvoicePrintModal() {
@@ -153,91 +148,12 @@ export function InvoicePrintModal() {
     }, 180);
   };
 
-  // Dedicated Print Popup Window for manual inspection or PDF download
-  const handleOpenPrintWindow = () => {
-    const printableElement = document.getElementById("printable-receipt-area");
-    if (!printableElement) {
-      handleDirectPrint();
-      return;
-    }
-
-    const printWindow = window.open("", "_blank", "width=600,height=750");
-    if (!printWindow) {
-      handleDirectPrint();
-      return;
-    }
-
-    const receiptHtml = printableElement.outerHTML;
-
-    printWindow.document.open();
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>Receipt - ${printInvoice.invoice_number}</title>
-          <meta charset="utf-8" />
-          <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-          <style>
-            * { box-sizing: border-box; margin: 0; padding: 0; }
-            html, body {
-              background: #ffffff;
-              color: #000000;
-              font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-              display: flex;
-              justify-content: center;
-              padding: 0;
-              margin: 0;
-              overflow: hidden;
-              -webkit-print-color-adjust: exact;
-              print-color-adjust: exact;
-            }
-            #printable-receipt-area {
-              width: 100%;
-              max-width: ${printFormat === "a4" ? "680px" : printFormat === "58mm" ? "250px" : "310px"};
-              padding: ${printFormat === "a4" ? "14px" : "8px 4px"};
-              page-break-inside: avoid;
-              break-inside: avoid;
-            }
-            svg { display: inline-block !important; }
-            svg path { fill: #000000 !important; }
-            @media print {
-              html, body { margin: 0; padding: 0; overflow: hidden; }
-              @page { margin: 0; size: ${printFormat === "a4" ? "A4 portrait" : "auto"}; }
-            }
-          </style>
-        </head>
-        <body>
-          ${receiptHtml}
-          <script>
-            window.onload = function() {
-              window.focus();
-              window.print();
-            };
-          </script>
-        </body>
-      </html>
-    `);
-    printWindow.document.close();
-  };
-
   const loyaltySummary = resolveInvoiceLoyaltySummary({
     invoice: printInvoice,
     customerLoyaltyList: customerLoyalty,
     allCustomers: customers,
     loyaltySettings,
   });
-
-  const whatsappUrl = generateWhatsAppReceiptUrl(printInvoice, settings, loyaltySummary);
-
-  const handleSendLorealSpin = () => {
-    if (!printInvoice) return;
-    const url = getLorealSpinInviteWhatsAppUrl({
-      customerName: printInvoice.customer_name,
-      customerPhone: printInvoice.customer_phone,
-      salonName: settings.salon_name,
-    });
-    window.open(url, "_blank", "noopener,noreferrer");
-  };
 
   return (
     <Dialog
@@ -315,17 +231,6 @@ export function InvoicePrintModal() {
               <MessageCircle className="h-4 w-4 text-emerald-400" />
               <span>Send on WhatsApp (PDF / Image)</span>
             </button>
-
-            {/* SEPARATE L'ORÉAL DAY SPIN WHEEL INVITE */}
-            <button
-              type="button"
-              onClick={handleSendLorealSpin}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/40 text-xs font-bold transition-colors cursor-pointer shadow-sm"
-              title="Send L'Oréal Professional Day Spin the Wheel invitation & link separately on WhatsApp"
-            >
-              <Sparkles className="h-4 w-4 text-purple-400" />
-              <span>Send L'Oréal Spin Wheel</span>
-            </button>
           </div>
         </div>
 
@@ -352,16 +257,6 @@ export function InvoicePrintModal() {
           <div className="flex items-center gap-2 flex-wrap">
             <Button
               variant="outline"
-              onClick={handleSendLorealSpin}
-              className="gap-1.5 text-xs text-purple-300 border-purple-500/40 hover:bg-purple-950/30"
-              title="Send L'Oréal Professional Day Spin the Wheel link & event invitation to client on WhatsApp"
-            >
-              <Sparkles className="h-3.5 w-3.5 text-purple-400" />
-              Send L'Oréal Spin
-            </Button>
-
-            <Button
-              variant="outline"
               onClick={() => {
                 const inv = printInvoice;
                 setPrintInvoice(null);
@@ -372,16 +267,6 @@ export function InvoicePrintModal() {
             >
               <FileEdit className="h-3.5 w-3.5" />
               Edit Invoice
-            </Button>
-
-            <Button
-              variant="outline"
-              onClick={handleOpenPrintWindow}
-              className="gap-1.5 text-xs text-purple-300 border-purple-500/40 hover:bg-purple-950/30"
-              title="Open clean printable pop-up for PDF saving or thermal printer"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              Print in Clean Window
             </Button>
 
             <Button variant="glow" onClick={handleDirectPrint} className="gap-2">
