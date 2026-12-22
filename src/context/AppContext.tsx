@@ -1194,6 +1194,42 @@ export function AppProvider({
     setCustomers(Storage.getCustomers());
     setPendingSyncCount(Storage.getPendingInvoiceSyncQueue().length);
 
+    // 1b. Optimistically reflect customer loyalty balance & rolling expiry immediately for receipts
+    if (created.customer_id && created.status !== "void") {
+      const earned = Math.max(0, Math.round(Number(created.points_earned) || 0));
+      const used = Math.max(0, Math.round(Number(created.points_used) || 0));
+      const expiryDays = Math.max(
+        1,
+        Math.round(Number(created.expiry_days_snapshot ?? loyaltySettings.expiry_days) || 60)
+      );
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const expDateObj = new Date(`${todayStr}T00:00:00Z`);
+      expDateObj.setUTCDate(expDateObj.getUTCDate() + expiryDays);
+      const nextExpiry = expDateObj.toISOString().slice(0, 10);
+
+      setCustomerLoyalty((prev) => {
+        const idx = prev.findIndex((c) => c.customer_id === created.customer_id);
+        const existing = idx >= 0 ? prev[idx] : null;
+        const wasExpired = Boolean(existing?.expiry_date && existing.expiry_date < todayStr);
+        const baseBal = wasExpired ? 0 : Math.max(0, existing?.points_balance || 0);
+        const nextRow: CustomerLoyalty = {
+          customer_id: created.customer_id!,
+          points_balance: Math.max(0, baseBal - used + earned),
+          total_points_earned: Math.max(0, (existing?.total_points_earned || 0) + earned),
+          total_points_used: Math.max(0, (existing?.total_points_used || 0) + used),
+          last_visit_date: todayStr,
+          expiry_date: nextExpiry,
+          updated_at: new Date().toISOString(),
+        };
+        const updatedList =
+          idx >= 0
+            ? prev.map((row, i) => (i === idx ? nextRow : row))
+            : [...prev, nextRow];
+        Storage.saveCustomerLoyalty(updatedList);
+        return updatedList;
+      });
+    }
+
     // 2. Attempt immediate push to Supabase if configured, then record loyalty ledger
     if (isSupabaseConfigured()) {
       SupabaseSync.createInvoice(created)

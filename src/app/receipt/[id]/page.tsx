@@ -4,8 +4,13 @@ import React, { useEffect, useState, useRef } from "react";
 import { useParams } from "next/navigation";
 import { supabase, isSupabaseConfigured } from "@/lib/supabaseClient";
 import { Storage, DEFAULT_SETTINGS, DEFAULT_STAFF } from "@/lib/storage";
-import { Invoice, SalonSettings, Staff } from "@/types";
+import { CustomerLoyalty, Invoice, LoyaltySettings, SalonSettings, Staff } from "@/types";
 import { formatCurrency, formatDate } from "@/lib/utils";
+import {
+  DEFAULT_LOYALTY_SETTINGS,
+  formatLoyaltyDate,
+  resolveInvoiceLoyaltySummary,
+} from "@/lib/loyaltyUtils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { QRCodeSVG } from "qrcode.react";
@@ -36,6 +41,8 @@ export default function PublicReceiptPage() {
   const [invoice, setInvoice] = useState<Invoice | null>(null);
   const [settings, setSettings] = useState<SalonSettings>(DEFAULT_SETTINGS);
   const [staff, setStaff] = useState<Staff[]>(DEFAULT_STAFF);
+  const [customerLoyalty, setCustomerLoyalty] = useState<CustomerLoyalty | null>(null);
+  const [loyaltySettings, setLoyaltySettings] = useState<LoyaltySettings>(DEFAULT_LOYALTY_SETTINGS);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
@@ -59,6 +66,13 @@ export default function PublicReceiptPage() {
           setInvoice(localInv);
           setSettings(Storage.getSettings());
           setStaff(Storage.getStaff());
+          setLoyaltySettings(Storage.getLoyaltySettings());
+          if (localInv.customer_id) {
+            const localLoyalty = Storage.getCustomerLoyalty().find(
+              (l) => l.customer_id === localInv.customer_id
+            );
+            if (localLoyalty) setCustomerLoyalty(localLoyalty);
+          }
           setLoading(false);
           return;
         }
@@ -82,6 +96,16 @@ export default function PublicReceiptPage() {
               subtotal: Number(invData.subtotal) || 0,
               tax_amount: Number(invData.tax_amount) || 0,
               discount_amount: Number(invData.discount_amount) || 0,
+              eligible_service_amount: Number(invData.eligible_service_amount) || 0,
+              points_earned: Number(invData.points_earned) || 0,
+              points_used: Number(invData.points_used) || 0,
+              loyalty_discount_amount: Number(invData.loyalty_discount_amount) || 0,
+              point_value_snapshot: invData.point_value_snapshot !== null && invData.point_value_snapshot !== undefined
+                ? Number(invData.point_value_snapshot)
+                : undefined,
+              expiry_days_snapshot: invData.expiry_days_snapshot !== null && invData.expiry_days_snapshot !== undefined
+                ? Number(invData.expiry_days_snapshot)
+                : undefined,
               grand_total: Number(invData.grand_total) || 0,
               items: (invData.invoice_items || []).map((it: any) => ({
                 ...it,
@@ -93,14 +117,24 @@ export default function PublicReceiptPage() {
 
             setInvoice(formattedInvoice);
 
-            // Fetch settings and staff
-            const [settingsRes, staffRes] = await Promise.all([
+            // Fetch settings, staff, and customer loyalty balance
+            const [settingsRes, staffRes, loyaltySettingsRes, custLoyaltyRes] = await Promise.all([
               supabase.from("salon_settings").select("*").single(),
               supabase.from("staff").select("*"),
+              supabase.from("loyalty_settings").select("*").limit(1).maybeSingle(),
+              formattedInvoice.customer_id
+                ? supabase
+                    .from("customer_loyalty")
+                    .select("*")
+                    .eq("customer_id", formattedInvoice.customer_id)
+                    .maybeSingle()
+                : Promise.resolve({ data: null }),
             ]);
 
             if (settingsRes.data) setSettings(settingsRes.data);
             if (staffRes.data) setStaff(staffRes.data);
+            if (loyaltySettingsRes.data) setLoyaltySettings(loyaltySettingsRes.data);
+            if (custLoyaltyRes.data) setCustomerLoyalty(custLoyaltyRes.data);
 
             setLoading(false);
             return;
@@ -475,12 +509,41 @@ export default function PublicReceiptPage() {
               </span>
             </div>
 
-            {(invoice.points_earned || 0) > 0 && (
-              <div className="flex justify-between text-emerald-700 font-semibold pt-1">
-                <span>Loyalty Points Earned:</span>
-                <span className="font-mono">+{invoice.points_earned} pts</span>
-              </div>
-            )}
+            {(() => {
+              const summary = resolveInvoiceLoyaltySummary({
+                invoice,
+                directCustomerLoyalty: customerLoyalty,
+                loyaltySettings,
+              });
+              if (!summary.hasLoyaltyActivity) return null;
+              return (
+                <div className="mt-2 pt-2 border-t border-dashed border-amber-300 bg-amber-50/70 px-2.5 py-2 rounded-xl space-y-1 text-[9.5px]">
+                  {summary.pointsEarned > 0 && (
+                    <div className="flex justify-between text-emerald-700 font-bold">
+                      <span>Loyalty Points Earned:</span>
+                      <span className="font-mono">+{summary.pointsEarned.toLocaleString("en-IN")} pts</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between text-amber-900 font-extrabold">
+                    <span>Remaining Loyalty Balance:</span>
+                    <span className="font-mono">
+                      {summary.isExpired
+                        ? "0 pts (Expired)"
+                        : `${summary.remainingBalance.toLocaleString("en-IN")} pts (${formatCurrency(
+                            summary.remainingRupeeValue,
+                            settings.currency_symbol
+                          )})`}
+                    </span>
+                  </div>
+                  {summary.expiryDate && !summary.isExpired && (
+                    <div className="flex justify-between text-zinc-600">
+                      <span>Points Valid Till:</span>
+                      <span className="font-semibold">{formatLoyaltyDate(summary.expiryDate)}</span>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           {/* QR CODE & REVIEW LINKS */}

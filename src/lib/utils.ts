@@ -1,6 +1,7 @@
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { Invoice, SalonSettings } from "@/types";
+import { InvoiceLoyaltySummary, formatLoyaltyDate } from "@/lib/loyaltyUtils";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -97,7 +98,11 @@ export function getReceiptPublicUrl(invoice: Invoice): string {
   return `${baseUrl}/receipt/${encodeURIComponent(identifier)}`;
 }
 
-export function generateWhatsAppMessageText(invoice: Invoice, settings: SalonSettings): { text: string; receiptUrl: string } {
+export function generateWhatsAppMessageText(
+  invoice: Invoice,
+  settings: SalonSettings,
+  loyaltySummary?: InvoiceLoyaltySummary | null
+): { text: string; receiptUrl: string } {
   const receiptUrl = getReceiptPublicUrl(invoice);
 
   const items = invoice.items || [];
@@ -172,6 +177,59 @@ export function generateWhatsAppMessageText(invoice: Invoice, settings: SalonSet
     ? `${settings.tagline.trim()}\n`
     : "";
 
+  const pointsEarned = Math.max(0, Math.round(Number(loyaltySummary?.pointsEarned ?? invoice.points_earned) || 0));
+  const pointsUsed = Math.max(0, Math.round(Number(loyaltySummary?.pointsUsed ?? invoice.points_used) || 0));
+  const loyaltyDiscount = Math.max(
+    0,
+    Number(loyaltySummary?.loyaltyDiscountAmount ?? invoice.loyalty_discount_amount) || 0
+  );
+  const remainingBalance = Math.max(
+    0,
+    Math.round(Number(loyaltySummary?.remainingBalance ?? pointsEarned) || 0)
+  );
+  const pointVal = Number(loyaltySummary?.pointValueInr ?? invoice.point_value_snapshot ?? 0.05);
+  const remainingRupeeValue =
+    loyaltySummary?.remainingRupeeValue !== undefined
+      ? loyaltySummary.remainingRupeeValue
+      : Math.round(remainingBalance * pointVal * 100) / 100;
+  const expiryText = loyaltySummary?.expiryDate
+    ? formatLoyaltyDate(loyaltySummary.expiryDate)
+    : null;
+
+  const hasLoyaltyBlock =
+    Boolean(loyaltySummary?.hasLoyaltyActivity) ||
+    pointsEarned > 0 ||
+    pointsUsed > 0 ||
+    loyaltyDiscount > 0 ||
+    remainingBalance > 0;
+
+  let loyaltySection = "";
+  if (hasLoyaltyBlock) {
+    const lines: string[] = [
+      `--------------------------------`,
+      `🎉 *WOOHOO! BELEZIA LOYALTY REWARDS!* 🎁✨`,
+    ];
+    if (pointsUsed > 0 || loyaltyDiscount > 0) {
+      lines.push(
+        `🔥 *Points Redeemed:* -${pointsUsed.toLocaleString("en-IN")} pts (Saved ${settings.currency_symbol}${loyaltyDiscount.toFixed(2)}!)`
+      );
+    }
+    if (pointsEarned > 0) {
+      lines.push(
+        `🌟 *Loyalty Points Earned Today:* *+${pointsEarned.toLocaleString("en-IN")} pts!* 🙌`
+      );
+    }
+    lines.push(
+      `💎 *Remaining Point Balance:* *${remainingBalance.toLocaleString("en-IN")} pts* (Worth ${settings.currency_symbol}${remainingRupeeValue.toFixed(2)}! 💰)`
+    );
+    if (expiryText) {
+      lines.push(
+        `⏳ *Points Expiry Date:* *${expiryText}* — _Don't miss out, pamper yourself again soon!_ 💆‍♀️✨`
+      );
+    }
+    loyaltySection = `\n${lines.join("\n")}`;
+  }
+
   const message = `✨ *${settings.salon_name}* ✨
 ${addressLine}--------------------------------
 🧾 *TAX INVOICE: ${invoice.invoice_number}*
@@ -182,9 +240,11 @@ ${itemsText}
 --------------------------------
 ${productsSubtotal > 0 ? `Services Subtotal: ${settings.currency_symbol}${servicesSubtotal.toFixed(2)}\nProduct Subtotal: ${settings.currency_symbol}${productsSubtotal.toFixed(2)}\n` : ""}Subtotal: ${settings.currency_symbol}${invoice.subtotal.toFixed(2)}
 ${invoice.discount_amount > 0 ? `Discount: -${settings.currency_symbol}${invoice.discount_amount.toFixed(2)}\n` : ""}${
+    loyaltyDiscount > 0 ? `Loyalty Redeemed (-${pointsUsed} pts): -${settings.currency_symbol}${loyaltyDiscount.toFixed(2)}\n` : ""
+  }${
     invoice.tax_amount > 0 ? `GST (${invoice.tax_rate}%): +${settings.currency_symbol}${invoice.tax_amount.toFixed(2)}\n` : ""
 }*Grand Total:* *${settings.currency_symbol}${invoice.grand_total.toFixed(2)}*
-Payment: *${invoice.payment_mode.toUpperCase()}* (${invoice.status.toUpperCase()})
+Payment: *${invoice.payment_mode.toUpperCase()}* (${invoice.status.toUpperCase()})${loyaltySection}
 --------------------------------
 📄 *DOWNLOAD ORIGINAL BILL (PDF/IMAGE):*
 👉 ${receiptUrl}
@@ -200,9 +260,13 @@ Thank you for visiting ${settings.salon_name}! Have a fabulous day ahead! 💇�
   return { text: message, receiptUrl };
 }
 
-export function generateWhatsAppReceiptUrl(invoice: Invoice, settings: SalonSettings): string {
+export function generateWhatsAppReceiptUrl(
+  invoice: Invoice,
+  settings: SalonSettings,
+  loyaltySummary?: InvoiceLoyaltySummary | null
+): string {
   const cleanPhone = (invoice.customer_phone || "").replace(/[^\d]/g, "");
-  const { text } = generateWhatsAppMessageText(invoice, settings);
+  const { text } = generateWhatsAppMessageText(invoice, settings, loyaltySummary);
   const encoded = encodeURIComponent(text);
 
   return cleanPhone.length >= 10

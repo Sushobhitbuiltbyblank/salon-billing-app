@@ -9,10 +9,13 @@ import {
   getReminderTypeForDaysLeft,
   isLoyaltyEligibleItem,
   recalculateCustomerLoyaltyFromLedger,
+  resolveInvoiceLoyaltySummary,
 } from "@/lib/loyaltyUtils";
+import { generateWhatsAppMessageText } from "@/lib/utils";
+import { DEFAULT_SETTINGS } from "@/lib/storage";
 import { calculateInvoiceTotals } from "@/lib/calculations";
 import { SALON_MEMBERSHIP_ITEM_ID } from "@/lib/membershipUtils";
-import { CustomerLoyalty, InvoiceItem, LoyaltyTransaction } from "@/types";
+import { CustomerLoyalty, Invoice, InvoiceItem, LoyaltyTransaction } from "@/types";
 
 const makeItem = (overrides: Partial<InvoiceItem>): InvoiceItem => ({
   id: "item-1",
@@ -254,5 +257,60 @@ describe("Loyalty Points Program Business Logic", () => {
     expect(getReminderTypeForDaysLeft(7)).toBe("expiry_7d");
     expect(getReminderTypeForDaysLeft(1)).toBe("expiry_1d");
     expect(getReminderTypeForDaysLeft(10)).toBeNull();
+  });
+
+  it("includes loyalty points earned, remaining balance, expiry, and excitement on bill & WhatsApp text", () => {
+    const inv: Invoice = {
+      id: "inv-wa-1",
+      invoice_number: "BZ-999",
+      customer_id: "cust-wa-1",
+      customer_name: "Ananya",
+      customer_phone: "9810123456",
+      subtotal: 1000,
+      discount_amount: 0,
+      discount_type: "flat",
+      discount_value: 0,
+      eligible_service_amount: 1000,
+      points_earned: 950,
+      points_used: 1000,
+      loyalty_discount_amount: 50,
+      point_value_snapshot: 0.05,
+      expiry_days_snapshot: 60,
+      tax_amount: 0,
+      tax_rate: 0,
+      grand_total: 950,
+      payment_mode: "upi",
+      status: "paid",
+      created_at: "2026-12-22T12:00:00Z",
+      items: [makeItem({ total_price: 1000 })],
+    };
+
+    const summary = resolveInvoiceLoyaltySummary({
+      invoice: inv,
+      directCustomerLoyalty: {
+        customer_id: "cust-wa-1",
+        points_balance: 1150,
+        total_points_earned: 2150,
+        total_points_used: 1000,
+        last_visit_date: "2026-12-22",
+        expiry_date: "2027-02-20",
+      },
+      loyaltySettings: DEFAULT_LOYALTY_SETTINGS,
+    });
+
+    expect(summary.hasLoyaltyActivity).toBe(true);
+    expect(summary.pointsEarned).toBe(950);
+    expect(summary.pointsUsed).toBe(1000);
+    expect(summary.remainingBalance).toBe(1150);
+    expect(summary.remainingRupeeValue).toBe(57.5);
+    expect(summary.expiryDate).toBe("2027-02-20");
+
+    const { text } = generateWhatsAppMessageText(inv, DEFAULT_SETTINGS, summary);
+    expect(text).toContain("WOOHOO! BELEZIA LOYALTY REWARDS");
+    expect(text).toContain("+950 pts");
+    expect(text).toContain("1,150 pts");
+    expect(text).toContain("57.50");
+    expect(text).toContain("20 Feb 2027");
+    expect(text).toContain("Loyalty Redeemed (-1000 pts): -₹50.00");
   });
 });

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { generateWhatsAppReceiptUrl } from "@/lib/utils";
 import { getLorealSpinInviteWhatsAppUrl } from "@/lib/whatsapp";
+import { resolveInvoiceLoyaltySummary } from "@/lib/loyaltyUtils";
 
 export function InvoicePrintModal() {
   const {
@@ -25,6 +26,9 @@ export function InvoicePrintModal() {
     setWhatsAppInvoice,
     settings,
     staff,
+    customers,
+    customerLoyalty,
+    loyaltySettings,
     deleteInvoice,
     currentUser,
   } = useApp();
@@ -216,7 +220,14 @@ export function InvoicePrintModal() {
     printWindow.document.close();
   };
 
-  const whatsappUrl = generateWhatsAppReceiptUrl(printInvoice, settings);
+  const loyaltySummary = resolveInvoiceLoyaltySummary({
+    invoice: printInvoice,
+    customerLoyaltyList: customerLoyalty,
+    allCustomers: customers,
+    loyaltySettings,
+  });
+
+  const whatsappUrl = generateWhatsAppReceiptUrl(printInvoice, settings, loyaltySummary);
 
   const handleSendLorealSpin = () => {
     if (!printInvoice) return;
@@ -325,6 +336,7 @@ export function InvoicePrintModal() {
             settings={settings}
             staffList={staff}
             format={printFormat}
+            loyaltySummary={loyaltySummary}
           />
         </div>
       </div>

@@ -39,9 +39,18 @@ import {
   getLorealSpinInviteWhatsAppUrl,
   formatLorealSpinInviteWhatsAppMessage,
 } from "@/lib/whatsapp";
+import { resolveInvoiceLoyaltySummary, formatLoyaltyDate } from "@/lib/loyaltyUtils";
 
 export function WhatsAppShareModal() {
-  const { whatsAppInvoice, setWhatsAppInvoice, settings, staff } = useApp();
+  const {
+    whatsAppInvoice,
+    setWhatsAppInvoice,
+    settings,
+    staff,
+    customers,
+    customerLoyalty,
+    loyaltySettings,
+  } = useApp();
   const receiptCardRef = useRef<HTMLDivElement>(null);
 
   const [isGenerating, setIsGenerating] = useState(false);
@@ -53,9 +62,17 @@ export function WhatsAppShareModal() {
 
   if (!whatsAppInvoice) return null;
 
+  const loyaltySummary = resolveInvoiceLoyaltySummary({
+    invoice: whatsAppInvoice,
+    customerLoyaltyList: customerLoyalty,
+    allCustomers: customers,
+    loyaltySettings,
+  });
+
   const { text: fullWhatsAppText, receiptUrl: publicReceiptUrl } = generateWhatsAppMessageText(
     whatsAppInvoice,
-    settings
+    settings,
+    loyaltySummary
   );
 
   const cleanPhone = (whatsAppInvoice.customer_phone || "").replace(/[^\d]/g, "");
@@ -135,7 +152,7 @@ export function WhatsAppShareModal() {
       }
 
       // 2. Open WhatsApp Web / App with itemized formatted text
-      const waUrl = generateWhatsAppReceiptUrl(whatsAppInvoice, settings);
+      const waUrl = generateWhatsAppReceiptUrl(whatsAppInvoice, settings, loyaltySummary);
       window.open(waUrl, "_blank", "noopener,noreferrer");
     } catch (err) {
       console.error("WhatsApp share error:", err);
@@ -689,6 +706,15 @@ export function WhatsAppShareModal() {
                   </div>
                 )}
 
+                {(whatsAppInvoice.loyalty_discount_amount || 0) > 0 && (
+                  <div className="flex justify-between text-amber-700 font-semibold">
+                    <span>Loyalty Redeemed (-{whatsAppInvoice.points_used || 0} pts):</span>
+                    <span className="font-mono">
+                      -{formatCurrency(whatsAppInvoice.loyalty_discount_amount || 0, settings.currency_symbol)}
+                    </span>
+                  </div>
+                )}
+
                 {whatsAppInvoice.tax_amount > 0 && (
                   <div className="flex justify-between text-zinc-600">
                     <span>GST ({whatsAppInvoice.tax_rate}%):</span>
@@ -702,6 +728,34 @@ export function WhatsAppShareModal() {
                     {formatCurrency(whatsAppInvoice.grand_total, settings.currency_symbol)}
                   </span>
                 </div>
+
+                {loyaltySummary.hasLoyaltyActivity && (
+                  <div className="mt-1.5 pt-1.5 border-t border-dashed border-amber-300 bg-amber-50/70 px-2 py-1.5 rounded-lg space-y-0.5 text-[9px]">
+                    {loyaltySummary.pointsEarned > 0 && (
+                      <div className="flex justify-between text-emerald-700 font-bold">
+                        <span>Loyalty Points Earned:</span>
+                        <span className="font-mono">+{loyaltySummary.pointsEarned.toLocaleString("en-IN")} pts</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between text-amber-900 font-extrabold">
+                      <span>Remaining Point Balance:</span>
+                      <span className="font-mono">
+                        {loyaltySummary.isExpired
+                          ? "0 pts (Expired)"
+                          : `${loyaltySummary.remainingBalance.toLocaleString("en-IN")} pts (${formatCurrency(
+                              loyaltySummary.remainingRupeeValue,
+                              settings.currency_symbol
+                            )})`}
+                      </span>
+                    </div>
+                    {loyaltySummary.expiryDate && !loyaltySummary.isExpired && (
+                      <div className="flex justify-between text-zinc-600">
+                        <span>Points Valid Till:</span>
+                        <span className="font-semibold">{formatLoyaltyDate(loyaltySummary.expiryDate)}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* FOOTER QR & REVIEW */}

@@ -429,3 +429,110 @@ export function getReminderTypeForDaysLeft(daysLeft: number): WhatsAppReminderTy
   if (daysLeft === 1) return "expiry_1d";
   return null;
 }
+
+export interface InvoiceLoyaltySummary {
+  hasLoyaltyActivity: boolean;
+  pointsEarned: number;
+  pointsUsed: number;
+  loyaltyDiscountAmount: number;
+  remainingBalance: number;
+  remainingRupeeValue: number;
+  expiryDate: string | null;
+  pointValueInr: number;
+  isExpired: boolean;
+}
+
+/**
+ * Resolves consistent loyalty summary (earned, redeemed, remaining balance & expiry)
+ * for printed receipts, digital receipt URLs, and WhatsApp bill messages.
+ */
+export function resolveInvoiceLoyaltySummary(params: {
+  invoice: {
+    customer_id?: string | null;
+    customer_phone?: string | null;
+    created_at?: string;
+    points_earned?: number | null;
+    points_used?: number | null;
+    loyalty_discount_amount?: number | null;
+    point_value_snapshot?: number | null;
+    expiry_days_snapshot?: number | null;
+  };
+  customerLoyaltyList?: CustomerLoyalty[];
+  allCustomers?: Customer[];
+  directCustomerLoyalty?: CustomerLoyalty | null;
+  loyaltySettings?: Partial<LoyaltySettings> | null;
+}): InvoiceLoyaltySummary {
+  const { invoice, customerLoyaltyList = [], allCustomers = [], directCustomerLoyalty, loyaltySettings } =
+    params;
+
+  const pointValueInr = Math.max(
+    0,
+    Number(
+      invoice.point_value_snapshot ??
+        loyaltySettings?.point_value_inr ??
+        DEFAULT_LOYALTY_SETTINGS.point_value_inr
+    ) || 0
+  );
+  const expiryDays = Math.max(
+    1,
+    Math.round(
+      Number(
+        invoice.expiry_days_snapshot ??
+          loyaltySettings?.expiry_days ??
+          DEFAULT_LOYALTY_SETTINGS.expiry_days
+      ) || 60
+    )
+  );
+
+  const pointsEarned = Math.max(0, Math.round(Number(invoice.points_earned) || 0));
+  const pointsUsed = Math.max(0, Math.round(Number(invoice.points_used) || 0));
+  const loyaltyDiscountAmount = Math.max(0, Number(invoice.loyalty_discount_amount) || 0);
+
+  const matchedLoyalty =
+    directCustomerLoyalty ||
+    findCustomerLoyalty(
+      { id: invoice.customer_id || undefined, phone: invoice.customer_phone || undefined },
+      customerLoyaltyList,
+      allCustomers
+    );
+
+  const rawBalance = matchedLoyalty
+    ? Math.max(0, Math.round(Number(matchedLoyalty.points_balance) || 0))
+    : pointsEarned;
+
+  let expiryDate: string | null = matchedLoyalty?.expiry_date
+    ? String(matchedLoyalty.expiry_date).slice(0, 10)
+    : null;
+
+  if (!expiryDate && (pointsEarned > 0 || rawBalance > 0) && invoice.created_at) {
+    expiryDate = computeExpiryDate(toLocalYmd(invoice.created_at), expiryDays);
+  }
+
+  const status = getLoyaltyBalanceStatus({
+    points_balance: rawBalance,
+    expiry_date: expiryDate,
+  });
+
+  const remainingBalance = status.isExpired ? 0 : rawBalance;
+  const remainingRupeeValue =
+    Math.round(remainingBalance * pointValueInr * 100) / 100;
+
+  const hasLoyaltyActivity = Boolean(
+    pointsEarned > 0 ||
+      pointsUsed > 0 ||
+      loyaltyDiscountAmount > 0 ||
+      remainingBalance > 0
+  );
+
+  return {
+    hasLoyaltyActivity,
+    pointsEarned,
+    pointsUsed,
+    loyaltyDiscountAmount,
+    remainingBalance,
+    remainingRupeeValue,
+    expiryDate,
+    pointValueInr,
+    isExpired: status.isExpired,
+  };
+}

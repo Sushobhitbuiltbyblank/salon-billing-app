@@ -5,12 +5,14 @@ import { Invoice, SalonSettings, Staff } from "@/types";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { QrCodeImage } from "@/components/ui/QrCodeImage";
 import { Storage } from "@/lib/storage";
+import { InvoiceLoyaltySummary, formatLoyaltyDate } from "@/lib/loyaltyUtils";
 
 interface ThermalReceiptProps {
   invoice: Invoice;
   settings: SalonSettings;
   staffList: Staff[];
   format?: "80mm" | "58mm" | "a4";
+  loyaltySummary?: InvoiceLoyaltySummary | null;
 }
 
 export function ThermalReceipt({
@@ -18,6 +20,7 @@ export function ThermalReceipt({
   settings,
   staffList,
   format = "80mm",
+  loyaltySummary,
 }: ThermalReceiptProps) {
   const getStaffName = (id?: string) => {
     if (!id) return null;
@@ -297,12 +300,39 @@ export function ThermalReceipt({
           <span>{formatCurrency(invoice.grand_total, settings.currency_symbol)}</span>
         </div>
 
-        {(invoice.points_earned || 0) > 0 && (
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: "8.5px", color: "#222222", fontWeight: "700", paddingTop: "2px" }}>
-            <span>Loyalty Points Earned:</span>
-            <span>+{invoice.points_earned} pts</span>
+        {(loyaltySummary?.pointsEarned || invoice.points_earned || 0) > 0 ||
+        (loyaltySummary?.pointsUsed || invoice.points_used || 0) > 0 ||
+        Boolean(loyaltySummary?.hasLoyaltyActivity) ? (
+          <div style={{ marginTop: "3px", paddingTop: "3px", borderTop: "1px dashed #999999", fontSize: "8.5px", color: "#111111" }}>
+            {(loyaltySummary?.pointsEarned ?? invoice.points_earned ?? 0) > 0 && (
+              <div style={{ display: "flex", justifyContent: "space-between", fontWeight: "700" }}>
+                <span>Loyalty Points Earned:</span>
+                <span>+{loyaltySummary?.pointsEarned ?? invoice.points_earned} pts</span>
+              </div>
+            )}
+            {loyaltySummary && (
+              <>
+                <div style={{ display: "flex", justifyContent: "space-between", fontWeight: "800" }}>
+                  <span>Remaining Point Balance:</span>
+                  <span>
+                    {loyaltySummary.isExpired
+                      ? "0 pts (Expired)"
+                      : `${loyaltySummary.remainingBalance.toLocaleString("en-IN")} pts (${formatCurrency(
+                          loyaltySummary.remainingRupeeValue,
+                          settings.currency_symbol
+                        )})`}
+                  </span>
+                </div>
+                {loyaltySummary.expiryDate && !loyaltySummary.isExpired && (
+                  <div style={{ display: "flex", justifyContent: "space-between", color: "#333333", fontSize: "8px" }}>
+                    <span>Points Valid Till:</span>
+                    <span>{formatLoyaltyDate(loyaltySummary.expiryDate)}</span>
+                  </div>
+                )}
+              </>
+            )}
           </div>
-        )}
+        ) : null}
       </div>
 
       {/* PAYMENT SETTLEMENT */}
