@@ -26,6 +26,14 @@ export function formatLoyaltyDate(dateStr?: string | null): string {
 }
 
 /**
+ * Loyalty points require a valid customer phone number (>= 7 digits).
+ * Walk-in guests without a phone number are never eligible to earn or redeem points.
+ */
+export function hasValidLoyaltyPhone(phone?: string | null): boolean {
+  return normalizePhoneNumber(phone || "").length >= 7;
+}
+
+/**
  * Determines whether a line item is eligible for loyalty earning & redemption.
  * When excludeMembershipsAndProducts is true, retail products and "Salon Membership" are excluded.
  */

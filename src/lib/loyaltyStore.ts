@@ -11,6 +11,7 @@ import {
 import { supabase, isSupabaseConfigured } from "@/lib/supabaseClient";
 import {
   DEFAULT_LOYALTY_SETTINGS,
+  hasValidLoyaltyPhone,
   recalculateCustomerLoyaltyFromLedger,
 } from "@/lib/loyaltyUtils";
 import { computeExpiryDate, getTodayDateString } from "@/lib/membershipUtils";
@@ -316,7 +317,12 @@ export async function recordInvoiceLoyaltyStore(params: {
 }): Promise<{ customerLoyalty: CustomerLoyalty | null; transactions: LoyaltyTransaction[] }> {
   const { invoice } = params;
   const customerId = invoice.customer_id;
-  if (!customerId || !isValidUUID(customerId) || invoice.status === "void") {
+  if (
+    !customerId ||
+    !isValidUUID(customerId) ||
+    !hasValidLoyaltyPhone(invoice.customer_phone) ||
+    invoice.status === "void"
+  ) {
     return { customerLoyalty: null, transactions: [] };
   }
 
@@ -570,7 +576,12 @@ export async function reverseAndReapplyInvoiceLoyaltyStore(params: {
     reason: invoice.status === "void" ? "Voided invoice" : "Edited invoice recalculation",
   });
 
-  if (invoice.status === "void" || !invoice.customer_id || !isValidUUID(invoice.customer_id)) {
+  if (
+    invoice.status === "void" ||
+    !invoice.customer_id ||
+    !isValidUUID(invoice.customer_id) ||
+    !hasValidLoyaltyPhone(invoice.customer_phone)
+  ) {
     return { customerLoyalty: null };
   }
 

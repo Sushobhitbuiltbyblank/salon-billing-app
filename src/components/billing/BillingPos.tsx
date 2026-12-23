@@ -16,6 +16,7 @@ import {
 import {
   calculateLoyaltyForBill,
   findCustomerLoyalty,
+  hasValidLoyaltyPhone,
 } from "@/lib/loyaltyUtils";
 import { LoyaltyRedemptionControl } from "./LoyaltyRedemptionControl";
 import { Button } from "@/components/ui/button";
@@ -54,14 +55,10 @@ export function BillingPos() {
   const [mobileTab, setMobileTab] = useState<"catalog" | "ticket">("catalog");
 
   const allCustomers = useMemo(() => unifyCustomerList(customers, invoices), [customers, invoices]);
+  const hasCustomerIdentity = hasValidLoyaltyPhone(draftCustomer?.phone);
   const customerLoyaltyRecord = useMemo(
-    () => findCustomerLoyalty(draftCustomer, customerLoyalty, allCustomers),
-    [draftCustomer, customerLoyalty, allCustomers]
-  );
-  const hasCustomerIdentity = Boolean(
-    customerLoyaltyRecord ||
-      draftCustomer?.id ||
-      (draftCustomer?.phone && draftCustomer.phone.replace(/\D/g, "").length >= 7)
+    () => (hasCustomerIdentity ? findCustomerLoyalty(draftCustomer, customerLoyalty, allCustomers) : null),
+    [hasCustomerIdentity, draftCustomer, customerLoyalty, allCustomers]
   );
 
   const loyaltyCalc = useMemo(
@@ -71,7 +68,7 @@ export function BillingPos() {
         discountType: draftDiscountType,
         discountValue: draftDiscountValue,
         loyaltySettings,
-        customerLoyalty: customerLoyaltyRecord,
+        customerLoyalty: hasCustomerIdentity ? customerLoyaltyRecord : null,
         utilizePoints: utilizeLoyaltyPoints && hasCustomerIdentity,
         requestedPointsToUse: requestedLoyaltyPoints ?? undefined,
       }),

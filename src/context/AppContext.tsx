@@ -35,7 +35,7 @@ import {
   seedDefaultMembershipRules,
   generateNextMemberCardId,
 } from "@/lib/membershipUtils";
-import { DEFAULT_LOYALTY_SETTINGS } from "@/lib/loyaltyUtils";
+import { DEFAULT_LOYALTY_SETTINGS, hasValidLoyaltyPhone } from "@/lib/loyaltyUtils";
 import { SupabaseSync, getQuarterWindowStart } from "@/lib/supabaseSync";
 import { isSupabaseConfigured } from "@/lib/supabaseClient";
 import { calculateItemTotal } from "@/lib/calculations";
@@ -1165,7 +1165,9 @@ export function AppProvider({
 
   const recordInvoiceLoyalty = useCallback(
     async (inv: Invoice): Promise<CustomerLoyalty | null> => {
-      if (!inv.customer_id || inv.status === "void") return null;
+      if (!inv.customer_id || !hasValidLoyaltyPhone(inv.customer_phone) || inv.status === "void") {
+        return null;
+      }
       try {
         const res = await fetch("/api/loyalty", {
           method: "POST",
@@ -1195,7 +1197,11 @@ export function AppProvider({
     setPendingSyncCount(Storage.getPendingInvoiceSyncQueue().length);
 
     // 1b. Optimistically reflect customer loyalty balance & rolling expiry immediately for receipts
-    if (created.customer_id && created.status !== "void") {
+    if (
+      created.customer_id &&
+      hasValidLoyaltyPhone(created.customer_phone) &&
+      created.status !== "void"
+    ) {
       const earned = Math.max(0, Math.round(Number(created.points_earned) || 0));
       const used = Math.max(0, Math.round(Number(created.points_used) || 0));
       const expiryDays = Math.max(
@@ -1237,7 +1243,11 @@ export function AppProvider({
           if (remoteInv) {
             Storage.removeFromInvoiceSyncQueue(created.id);
             setPendingSyncCount(Storage.getPendingInvoiceSyncQueue().length);
-            if (created.customer_id && created.status !== "void") {
+            if (
+              created.customer_id &&
+              hasValidLoyaltyPhone(created.customer_phone) &&
+              created.status !== "void"
+            ) {
               await recordInvoiceLoyalty({ ...created, id: remoteInv.id || created.id });
             }
             syncIncremental();
@@ -1246,7 +1256,11 @@ export function AppProvider({
         .catch((err) => {
           console.warn("Immediate Supabase invoice sync failed; safely retained in offline queue:", err);
         });
-    } else if (created.customer_id && created.status !== "void") {
+    } else if (
+      created.customer_id &&
+      hasValidLoyaltyPhone(created.customer_phone) &&
+      created.status !== "void"
+    ) {
       recordInvoiceLoyalty(created);
     }
     return created;

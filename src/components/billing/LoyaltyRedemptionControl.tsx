@@ -79,7 +79,7 @@ export function LoyaltyRedemptionControl({
             </span>
           )
         ) : (
-          <span className="text-[10px] text-zinc-500">Select client to redeem</span>
+          <span className="text-[10px] text-zinc-500">Mobile required</span>
         )}
       </div>
 
@@ -111,20 +111,25 @@ export function LoyaltyRedemptionControl({
 
       {/* LIVE EARN PREVIEW */}
       <div className="flex items-center justify-between gap-2 text-[10px] pt-0.5 text-emerald-300/90">
-        <span className="flex items-center gap-1">
-          <Sparkles className="h-3 w-3 text-emerald-400 shrink-0" />
-          {utilizeLoyaltyPoints && loyaltyCalc.pointsUsed > 0 ? (
-            <span>
-              Will earn <strong>+{loyaltyCalc.pointsEarned.toLocaleString("en-IN")} pts</strong> on remaining{" "}
-              {formatCurrency(loyaltyCalc.netServicePaid, currencySymbol)} service paid
-            </span>
-          ) : (
-            <span>
-              Will earn <strong>+{loyaltyCalc.pointsEarned.toLocaleString("en-IN")} pts</strong> on this bill
-              {!hasCustomerIdentity && loyaltyCalc.pointsEarned > 0 ? " (add mobile to credit)" : ""}
-            </span>
-          )}
-        </span>
+        {!hasCustomerIdentity ? (
+          <span className="text-zinc-400">
+            Enter customer mobile number to earn &amp; redeem loyalty points (0 pts for walk-in without phone)
+          </span>
+        ) : (
+          <span className="flex items-center gap-1">
+            <Sparkles className="h-3 w-3 text-emerald-400 shrink-0" />
+            {utilizeLoyaltyPoints && loyaltyCalc.pointsUsed > 0 ? (
+              <span>
+                Will earn <strong>+{loyaltyCalc.pointsEarned.toLocaleString("en-IN")} pts</strong> on remaining{" "}
+                {formatCurrency(loyaltyCalc.netServicePaid, currencySymbol)} service paid
+              </span>
+            ) : (
+              <span>
+                Will earn <strong>+{loyaltyCalc.pointsEarned.toLocaleString("en-IN")} pts</strong> on this bill
+              </span>
+            )}
+          </span>
+        )}
       </div>
     </div>
   );

@@ -7,6 +7,7 @@ import {
   computeEligibleServiceAmount,
   getLoyaltyBalanceStatus,
   getReminderTypeForDaysLeft,
+  hasValidLoyaltyPhone,
   isLoyaltyEligibleItem,
   recalculateCustomerLoyaltyFromLedger,
   resolveInvoiceLoyaltySummary,
@@ -346,5 +347,13 @@ describe("Loyalty Points Program Business Logic", () => {
     const last7 = buildDailyLoyaltySummary(txs, shiftYmdDays("2026-12-23", -6), "2026-12-23");
     expect(last7.totalEarned).toBe(2960);
     expect(last7.rows).toHaveLength(2);
+  });
+
+  it("blocks walk-in customers without a valid mobile number from loyalty eligibility", () => {
+    expect(hasValidLoyaltyPhone("")).toBe(false);
+    expect(hasValidLoyaltyPhone(undefined)).toBe(false);
+    expect(hasValidLoyaltyPhone("12345")).toBe(false);
+    expect(hasValidLoyaltyPhone("9810123456")).toBe(true);
+    expect(hasValidLoyaltyPhone("+91 98101 23456")).toBe(true);
   });
 });

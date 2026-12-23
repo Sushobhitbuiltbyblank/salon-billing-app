@@ -9,7 +9,11 @@ import { Badge } from "@/components/ui/badge";
 import { SplitStaffModal } from "@/components/billing/SplitStaffModal";
 import { LoyaltyRedemptionControl } from "@/components/billing/LoyaltyRedemptionControl";
 import { calculateItemTotal, calculateInvoiceTotals } from "@/lib/calculations";
-import { calculateLoyaltyForBill, findCustomerLoyalty } from "@/lib/loyaltyUtils";
+import {
+  calculateLoyaltyForBill,
+  findCustomerLoyalty,
+  hasValidLoyaltyPhone,
+} from "@/lib/loyaltyUtils";
 import { formatCurrency, formatDate, generateUUID } from "@/lib/utils";
 import {
   FileEdit,
@@ -189,9 +193,8 @@ export function EditInvoiceModal() {
   }, [editingInvoice, matchedLoyaltyRecord]);
 
   const hasLinkedLoyaltyCustomer = Boolean(
-    matchedLoyaltyRecord ||
-      editingInvoice?.customer_id ||
-      (customerPhone && customerPhone.replace(/\D/g, "").length >= 7)
+    hasValidLoyaltyPhone(customerPhone) &&
+      (matchedLoyaltyRecord || editingInvoice?.customer_id || customerPhone.replace(/\D/g, "").length >= 7)
   );
 
   const loyaltyCalc = useMemo(() => {
@@ -618,10 +621,10 @@ export function EditInvoiceModal() {
         discount_amount: totals.discountAmount,
         discount_type: discountType,
         discount_value: discountValue,
-        eligible_service_amount: linkedCustomerId && status !== "void" ? loyaltyCalc.eligibleServiceAmount : 0,
-        points_earned: linkedCustomerId && status !== "void" ? loyaltyCalc.pointsEarned : 0,
-        points_used: linkedCustomerId && status !== "void" ? loyaltyCalc.pointsUsed : 0,
-        loyalty_discount_amount: linkedCustomerId && status !== "void" ? loyaltyCalc.loyaltyDiscountAmount : 0,
+        eligible_service_amount: linkedCustomerId && hasValidLoyaltyPhone(clean10Phone) && status !== "void" ? loyaltyCalc.eligibleServiceAmount : 0,
+        points_earned: linkedCustomerId && hasValidLoyaltyPhone(clean10Phone) && status !== "void" ? loyaltyCalc.pointsEarned : 0,
+        points_used: linkedCustomerId && hasValidLoyaltyPhone(clean10Phone) && status !== "void" ? loyaltyCalc.pointsUsed : 0,
+        loyalty_discount_amount: linkedCustomerId && hasValidLoyaltyPhone(clean10Phone) && status !== "void" ? loyaltyCalc.loyaltyDiscountAmount : 0,
         point_value_snapshot: loyaltyCalc.pointValueSnapshot,
         expiry_days_snapshot: loyaltyCalc.expiryDaysSnapshot,
         tax_amount: totals.taxAmount,

@@ -32,6 +32,7 @@ import {
 import {
   calculateLoyaltyForBill,
   findCustomerLoyalty,
+  hasValidLoyaltyPhone,
 } from "@/lib/loyaltyUtils";
 import { LoyaltyRedemptionControl } from "./LoyaltyRedemptionControl";
 import { QRCodeSVG } from "qrcode.react";
@@ -86,15 +87,11 @@ export function PaymentModal({ open, onOpenChange }: PaymentModalProps) {
     [customers, invoices]
   );
 
-  const customerLoyaltyRecord = useMemo(
-    () => findCustomerLoyalty(draftCustomer, customerLoyalty, allCustomersList),
-    [draftCustomer, customerLoyalty, allCustomersList]
-  );
+  const hasCustomerIdentity = hasValidLoyaltyPhone(draftCustomer?.phone);
 
-  const hasCustomerIdentity = Boolean(
-    customerLoyaltyRecord ||
-      draftCustomer?.id ||
-      normalizePhoneNumber(draftCustomer?.phone).length >= 7
+  const customerLoyaltyRecord = useMemo(
+    () => (hasCustomerIdentity ? findCustomerLoyalty(draftCustomer, customerLoyalty, allCustomersList) : null),
+    [hasCustomerIdentity, draftCustomer, customerLoyalty, allCustomersList]
   );
 
   const loyaltyCalc = useMemo(
@@ -104,7 +101,7 @@ export function PaymentModal({ open, onOpenChange }: PaymentModalProps) {
         discountType: draftDiscountType,
         discountValue: draftDiscountValue,
         loyaltySettings,
-        customerLoyalty: customerLoyaltyRecord,
+        customerLoyalty: hasCustomerIdentity ? customerLoyaltyRecord : null,
         utilizePoints: utilizeLoyaltyPoints && hasCustomerIdentity,
         requestedPointsToUse: requestedLoyaltyPoints ?? undefined,
       }),
@@ -295,10 +292,13 @@ export function PaymentModal({ open, onOpenChange }: PaymentModalProps) {
       finalNotes = finalNotes?.trim() ? `${finalNotes.trim()} • ${cardNote}` : cardNote;
     }
 
-    const effectiveEligibleAmount = savedCustomerId ? loyaltyCalc.eligibleServiceAmount : 0;
-    const effectivePointsUsed = savedCustomerId ? loyaltyCalc.pointsUsed : 0;
-    const effectiveLoyaltyDiscount = savedCustomerId ? loyaltyCalc.loyaltyDiscountAmount : 0;
-    const effectivePointsEarned = savedCustomerId ? loyaltyCalc.pointsEarned : 0;
+    const loyaltyEligibleCustomer = Boolean(
+      savedCustomerId && hasValidLoyaltyPhone(cleanPhone || draftCustomer?.phone)
+    );
+    const effectiveEligibleAmount = loyaltyEligibleCustomer ? loyaltyCalc.eligibleServiceAmount : 0;
+    const effectivePointsUsed = loyaltyEligibleCustomer ? loyaltyCalc.pointsUsed : 0;
+    const effectiveLoyaltyDiscount = loyaltyEligibleCustomer ? loyaltyCalc.loyaltyDiscountAmount : 0;
+    const effectivePointsEarned = loyaltyEligibleCustomer ? loyaltyCalc.pointsEarned : 0;
 
     const newInvoice: Invoice = {
       id: generateUUID(),
