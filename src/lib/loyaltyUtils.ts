@@ -81,6 +81,13 @@ export function computeEligibleServiceAmount(params: {
       ? (subtotal * Math.min(100, Math.max(0, Number(discountValue) || 0))) / 100
       : Math.min(subtotal, Math.max(0, Number(discountValue) || 0));
 
+  // When a customer purchases Salon Membership, bill-level discount applies strictly to services
+  // so the full membership fee stays excluded from absorbing discount share.
+  const hasMembershipItem = items.some((it) => isSalonMembershipItem(it));
+  if (excludeMembershipsAndProducts && hasMembershipItem) {
+    return Math.max(0, Math.round((eligibleRaw - billDiscount) * 100) / 100);
+  }
+
   const realization = Math.max(0, (subtotal - billDiscount) / subtotal);
   return Math.max(0, Math.round(eligibleRaw * realization * 100) / 100);
 }

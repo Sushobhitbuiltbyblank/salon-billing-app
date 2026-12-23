@@ -56,6 +56,33 @@ describe("Loyalty Points Program Business Logic", () => {
     expect(eligible).toBe(2000);
   });
 
+  it("applies bill discount solely to services when Salon Membership is purchased (e.g. 1600 services + 199 membership - 100 discount = 1500 pts)", () => {
+    const items: InvoiceItem[] = [
+      makeItem({ id: "s1", item_id: "svc-1", item_name: "fruit clean-up", item_type: "service", unit_price: 600, total_price: 600 }),
+      makeItem({ id: "s2", item_id: "svc-2", item_name: "Hair spa", item_type: "service", unit_price: 1000, total_price: 1000 }),
+      makeItem({
+        id: "m1",
+        item_id: SALON_MEMBERSHIP_ITEM_ID,
+        item_name: "Salon Membership",
+        item_type: "product",
+        unit_price: 199,
+        total_price: 199,
+      }),
+    ];
+
+    const calc = calculateLoyaltyForBill({
+      items,
+      discountType: "flat",
+      discountValue: 100,
+      loyaltySettings: DEFAULT_LOYALTY_SETTINGS,
+      utilizePoints: false,
+      todayStr: "2026-12-23",
+    });
+
+    expect(calc.eligibleServiceAmount).toBe(1500);
+    expect(calc.pointsEarned).toBe(1500);
+  });
+
   it("caps redemption at 50% of eligible service amount and earns on remaining service paid", () => {
     // Example from spec: Rs. 1,000 service bill, 1,000 pts redeemed = Rs. 50 off, remaining Rs. 950 -> 950 pts earned
     const items: InvoiceItem[] = [
