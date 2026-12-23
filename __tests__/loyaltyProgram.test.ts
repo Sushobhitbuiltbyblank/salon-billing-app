@@ -10,6 +10,7 @@ import {
   isLoyaltyEligibleItem,
   recalculateCustomerLoyaltyFromLedger,
   resolveInvoiceLoyaltySummary,
+  shiftYmdDays,
 } from "@/lib/loyaltyUtils";
 import { generateWhatsAppMessageText } from "@/lib/utils";
 import { DEFAULT_SETTINGS } from "@/lib/storage";
@@ -313,5 +314,35 @@ describe("Loyalty Points Program Business Logic", () => {
     expect(text).not.toContain("57.50");
     expect(text).toContain("20 Feb 2027");
     expect(text).toContain("Loyalty Redeemed (-1000 pts): -₹50.00");
+  });
+
+  it("shifts dates backwards cleanly for Last 7 Days & Custom ranges", () => {
+    expect(shiftYmdDays("2026-12-23", -6)).toBe("2026-12-17");
+    expect(shiftYmdDays("2026-12-23", -29)).toBe("2026-11-24");
+
+    const txs: LoyaltyTransaction[] = [
+      {
+        id: "w1",
+        customer_id: "c1",
+        invoice_id: "inv1",
+        tx_type: "earn",
+        points: 1000,
+        rupee_value: 50,
+        created_at: "2026-12-22T12:00:00",
+      },
+      {
+        id: "w2",
+        customer_id: "c1",
+        invoice_id: "inv2",
+        tx_type: "earn",
+        points: 1960,
+        rupee_value: 98,
+        created_at: "2026-12-23T12:00:00",
+      },
+    ];
+
+    const last7 = buildDailyLoyaltySummary(txs, shiftYmdDays("2026-12-23", -6), "2026-12-23");
+    expect(last7.totalEarned).toBe(2960);
+    expect(last7.rows).toHaveLength(2);
   });
 });

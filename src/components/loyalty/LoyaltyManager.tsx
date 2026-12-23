@@ -10,8 +10,9 @@ import {
   formatLoyaltyDate,
   getLoyaltyBalanceStatus,
   getReminderTypeForDaysLeft,
+  shiftYmdDays,
 } from "@/lib/loyaltyUtils";
-import { getTodayDateString, computeExpiryDate } from "@/lib/membershipUtils";
+import { getTodayDateString } from "@/lib/membershipUtils";
 import { normalizePhoneNumber, unifyCustomerList } from "@/lib/customerUtils";
 import { formatCurrency } from "@/lib/utils";
 import { LoyaltySettings, WhatsAppReminderLog, WhatsAppReminderType } from "@/types";
@@ -58,7 +59,7 @@ export function LoyaltyManager() {
   // Tab 1: Date range filter state
   const todayStr = getTodayDateString();
   const [rangePreset, setRangePreset] = useState<DateRangePreset>("last_7_days");
-  const [customStart, setCustomStart] = useState(() => computeExpiryDate(todayStr, -29));
+  const [customStart, setCustomStart] = useState(() => shiftYmdDays(todayStr, -29));
   const [customEnd, setCustomEnd] = useState(() => todayStr);
 
   // Tab 2: Customer Points & Expiry Reminders state
@@ -88,7 +89,7 @@ export function LoyaltyManager() {
     const today = getTodayDateString();
     if (rangePreset === "today") return { startYmd: today, endYmd: today };
     if (rangePreset === "last_7_days") {
-      return { startYmd: computeExpiryDate(today, -6), endYmd: today };
+      return { startYmd: shiftYmdDays(today, -6), endYmd: today };
     }
     if (rangePreset === "this_month") {
       return { startYmd: `${today.slice(0, 7)}-01`, endYmd: today };

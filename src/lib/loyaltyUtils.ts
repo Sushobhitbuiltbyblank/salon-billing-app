@@ -94,6 +94,22 @@ export function diffCalendarDays(fromYmd: string, toYmd: string): number {
   return Math.round((utc2 - utc1) / 86400000);
 }
 
+/**
+ * Shifts a YYYY-MM-DD calendar date by any positive or negative integer number of days.
+ */
+export function shiftYmdDays(baseYmd: string, deltaDays: number): string {
+  const parts = String(baseYmd || "").slice(0, 10).split("-").map((n) => parseInt(n, 10));
+  const base =
+    parts.length === 3 && !parts.some(isNaN)
+      ? new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]))
+      : new Date();
+  base.setUTCDate(base.getUTCDate() + Math.round(Number(deltaDays) || 0));
+  const y = base.getUTCFullYear();
+  const m = String(base.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(base.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 export function getLoyaltyBalanceStatus(
   loyalty: Pick<CustomerLoyalty, "points_balance" | "expiry_date"> | null | undefined,
   todayStr: string = getTodayDateString()
