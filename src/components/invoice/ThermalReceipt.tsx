@@ -111,10 +111,43 @@ export function ThermalReceipt({
     >
       {/* SALON HEADER */}
       <div style={{ textAlign: "center", paddingBottom: "4px", borderBottom: "1.5px dashed #000000" }}>
-        <h2 style={{ fontSize: isA4 ? "17px" : is58mm ? "12px" : "14px", fontWeight: "900", textTransform: "uppercase", letterSpacing: "0.5px", margin: "0" }}>
-          {settings.salon_name}
-        </h2>
-        <p style={{ fontSize: "9px", fontStyle: "italic", color: "#333333", margin: "1px 0" }}>{settings.tagline}</p>
+        {(() => {
+          const words = String(settings.salon_name || "Belezia Salon")
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean);
+          const primaryTitle = words[0] || "BELEZIA";
+          const secondaryTitle = words.slice(1).join(" ") || "SALON";
+          return (
+            <div style={{ display: "inline-flex", flexDirection: "column", alignItems: "flex-end", margin: "0 auto" }}>
+              <h2
+                style={{
+                  fontSize: isA4 ? "20px" : is58mm ? "13px" : "16px",
+                  fontWeight: "900",
+                  textTransform: "uppercase",
+                  letterSpacing: "1px",
+                  lineHeight: "1.05",
+                  margin: "0",
+                }}
+              >
+                {primaryTitle}
+              </h2>
+              <span
+                style={{
+                  fontSize: isA4 ? "11px" : is58mm ? "7.5px" : "9px",
+                  fontWeight: "700",
+                  textTransform: "uppercase",
+                  letterSpacing: "2px",
+                  lineHeight: "1.1",
+                  marginTop: "1px",
+                }}
+              >
+                {secondaryTitle}
+              </span>
+            </div>
+          );
+        })()}
+        <p style={{ fontSize: "9px", fontStyle: "italic", color: "#333333", margin: "2px 0 1px 0" }}>{settings.tagline}</p>
         <p style={{ fontSize: "9px", color: "#222222", margin: "1px 0" }}>{settings.address}</p>
         <div style={{ display: "flex", justifyContent: "center", gap: "10px", fontSize: "9px", fontWeight: "600", marginTop: "1px" }}>
           <span>Ph: {settings.phone}</span>
@@ -373,10 +406,15 @@ export function ThermalReceipt({
         </div>
       </div>
 
-      {/* FOOTER MESSAGE */}
-      <div style={{ paddingTop: "4px", textAlign: "center", fontSize: "8px", color: "#555555" }}>
-        <p style={{ fontWeight: "bold", color: "#111111", margin: "0" }}>Thank you for visiting {settings.salon_name}!</p>
-        <p style={{ margin: "1px 0 0 0", color: "#888888" }}>Powered by SalonPOS Suite</p>
+      {/* FOOTER MESSAGE — SALE BONANZA PROMOTION */}
+      <div style={{ paddingTop: "5px", textAlign: "center", fontSize: isA4 ? "10px" : "8.5px", color: "#111111" }}>
+        <p style={{ fontWeight: "900", color: "#000000", margin: "0", textTransform: "uppercase", letterSpacing: "0.3px" }}>
+          🔥 EXCITING SALE BONANZA IS LIVE! 🎉
+        </p>
+        <p style={{ fontWeight: "700", color: "#222222", margin: "1px 0 0 0" }}>
+          Grab offers at https://www.beleziasalon.in/
+        </p>
+        <p style={{ margin: "2px 0 0 0", fontSize: "7.5px", color: "#888888" }}>Powered by SalonPOS Suite</p>
       </div>
     </div>
   );
