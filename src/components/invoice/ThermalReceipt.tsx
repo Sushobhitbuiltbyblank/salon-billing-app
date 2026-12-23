@@ -122,6 +122,8 @@ export function ThermalReceipt({
             <div style={{ display: "inline-flex", flexDirection: "column", alignItems: "flex-end", margin: "0 auto" }}>
               <h2
                 style={{
+                  display: "inline-flex",
+                  alignItems: "flex-start",
                   fontSize: isA4 ? "20px" : is58mm ? "13px" : "16px",
                   fontWeight: "900",
                   textTransform: "uppercase",
@@ -130,7 +132,18 @@ export function ThermalReceipt({
                   margin: "0",
                 }}
               >
-                {primaryTitle}
+                <span>{primaryTitle}</span>
+                <sup
+                  style={{
+                    fontSize: isA4 ? "9px" : is58mm ? "6px" : "7.5px",
+                    fontWeight: "700",
+                    lineHeight: "1",
+                    marginLeft: "1px",
+                    marginTop: "1px",
+                  }}
+                >
+                  ®
+                </sup>
               </h2>
               <span
                 style={{
@@ -140,6 +153,7 @@ export function ThermalReceipt({
                   letterSpacing: "2px",
                   lineHeight: "1.1",
                   marginTop: "1px",
+                  paddingRight: isA4 ? "10px" : is58mm ? "7px" : "8.5px",
                 }}
               >
                 {secondaryTitle}
