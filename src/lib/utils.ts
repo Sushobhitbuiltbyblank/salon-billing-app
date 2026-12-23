@@ -250,6 +250,10 @@ ${settings.google_review_url}
 📸 Follow us on Instagram:
 ${settings.instagram_url}
 
+🔥🎉 *EXCITING SALE BONANZA IS LIVE!* 🛍️✨
+Don't miss amazing deals & exclusive glam offers right now at:
+👉 https://www.beleziasalon.in/ 💃💇‍♀️
+
 Thank you for visiting ${settings.salon_name}! Have a fabulous day ahead! 💇‍♀️💅`;
 
   return { text: message, receiptUrl };

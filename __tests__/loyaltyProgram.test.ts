@@ -314,6 +314,8 @@ describe("Loyalty Points Program Business Logic", () => {
     expect(text).not.toContain("57.50");
     expect(text).toContain("20 Feb 2027");
     expect(text).toContain("Loyalty Redeemed (-1000 pts): -₹50.00");
+    expect(text).toContain("EXCITING SALE BONANZA IS LIVE");
+    expect(text).toContain("https://www.beleziasalon.in/");
   });
 
   it("shifts dates backwards cleanly for Last 7 Days & Custom ranges", () => {
