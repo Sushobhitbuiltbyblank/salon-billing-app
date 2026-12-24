@@ -13,7 +13,7 @@ import {
   resolveInvoiceLoyaltySummary,
   shiftYmdDays,
 } from "@/lib/loyaltyUtils";
-import { generateWhatsAppMessageText } from "@/lib/utils";
+import { generateWhatsAppMessageText, getReceiptPublicUrl } from "@/lib/utils";
 import { DEFAULT_SETTINGS } from "@/lib/storage";
 import { calculateInvoiceTotals } from "@/lib/calculations";
 import { SALON_MEMBERSHIP_ITEM_ID } from "@/lib/membershipUtils";
@@ -344,6 +344,8 @@ describe("Loyalty Points Program Business Logic", () => {
     expect(text).toContain("Loyalty Redeemed (-1000 pts): -₹50.00");
     expect(text).toContain("EXCITING SALE BONANZA IS LIVE");
     expect(text).toContain("https://www.beleziasalon.in/");
+    expect(getReceiptPublicUrl(inv)).toBe("https://beleziasalon.in/receipt/BZ-999");
+    expect(text).toContain("https://beleziasalon.in/receipt/BZ-999");
   });
 
   it("shifts dates backwards cleanly for Last 7 Days & Custom ranges", () => {

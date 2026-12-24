@@ -89,10 +89,7 @@ export function generateInvoiceNumber(prefix: string = "BZ-", existingInvoices?:
 }
 
 export function getReceiptPublicUrl(invoice: Invoice): string {
-  const baseUrl =
-    typeof window !== "undefined" && window.location?.origin
-      ? window.location.origin
-      : "https://belezia-salon-billing-app.vercel.app";
+  const baseUrl = "https://beleziasalon.in";
 
   const identifier = invoice.invoice_number || invoice.id;
   return `${baseUrl}/receipt/${encodeURIComponent(identifier)}`;
