@@ -18,8 +18,7 @@ import {
 import {
   buildCustomerClientLookup,
   calculateGenderSalesDistribution,
-  calculateInvoiceProductSaleTotal,
-  calculateInvoiceServiceSaleTotal,
+  calculateInvoiceSalesBreakdown,
   calculateVisitRetentionAnalytics,
   GenderBucket,
   getInvoiceRealizationFactor,
@@ -376,13 +375,16 @@ export function AdminAnalyticsDashboard() {
     let totalCOGS = 0;
     let servicesRevenue = 0;
     let retailRevenue = 0;
+    let membershipRevenue = 0;
+    let membershipCount = 0;
 
     filteredInvoices.forEach((inv) => {
-      const prodSale = calculateInvoiceProductSaleTotal(inv);
-      const servSale = calculateInvoiceServiceSaleTotal(inv);
-      retailRevenue += prodSale;
-      servicesRevenue += servSale;
-      totalCOGS += prodSale / 2; // Sale price is 2x purchase cost -> COGS = 50%
+      const b = calculateInvoiceSalesBreakdown(inv);
+      servicesRevenue += b.servicesCollection;
+      retailRevenue += b.retailProductsCollection;
+      membershipRevenue += b.membershipCollection;
+      membershipCount += b.membershipCount;
+      totalCOGS += b.retailProductsCollection / 2; // Sale price is 2x purchase cost -> COGS = 50% of retail only
     });
 
     const netProfit = grossSales - totalCOGS - totalExpenses;
@@ -410,6 +412,8 @@ export function AdminAnalyticsDashboard() {
       totalCOGS,
       servicesRevenue,
       retailRevenue,
+      membershipRevenue,
+      membershipCount,
       netProfit,
       profitMargin,
       uniqueClients: clientSet.size,
@@ -653,6 +657,7 @@ export function AdminAnalyticsDashboard() {
       ["Unique Clients Served", kpis.uniqueClients],
       ["Services Revenue", kpis.servicesRevenue],
       ["Retail Products Revenue", kpis.retailRevenue],
+      ["Membership Revenue", kpis.membershipRevenue],
       ["Cost of Goods Sold (COGS)", kpis.totalCOGS],
       ["Total Operating Expenses", kpis.totalExpenses],
       ["Net Salon Profit", kpis.netProfit],
@@ -975,8 +980,8 @@ export function AdminAnalyticsDashboard() {
         </div>
       )}
 
-      {/* MASTER KPI SUMMARY CARDS (6 GRID) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+      {/* MASTER KPI SUMMARY CARDS (7 GRID WITH SERVICES, RETAIL PRODUCTS & MEMBERSHIP) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
         {/* GROSS REVENUE */}
         <Card className="p-3.5 bg-gradient-to-br from-purple-950/40 via-zinc-950 to-zinc-900/90 border-purple-500/30">
           <div className="flex items-center justify-between">
@@ -1038,6 +1043,22 @@ export function AdminAnalyticsDashboard() {
           </div>
           <div className="text-[10px] text-zinc-400 mt-1">
             COGS: {formatCurrency(kpis.totalCOGS, settings.currency_symbol)}
+          </div>
+        </Card>
+
+        {/* MEMBERSHIP REVENUE */}
+        <Card className="p-3.5 bg-zinc-950/80 border-zinc-800">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">Memberships</span>
+            <div className="h-7 w-7 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center">
+              <CreditCard className="h-4 w-4" />
+            </div>
+          </div>
+          <div className="mt-2 text-xl font-black text-amber-300 font-mono">
+            {formatCurrency(kpis.membershipRevenue, settings.currency_symbol)}
+          </div>
+          <div className="text-[10px] text-zinc-400 mt-1">
+            {kpis.membershipCount} membership{kpis.membershipCount === 1 ? "" : "s"}
           </div>
         </Card>
 

@@ -4,7 +4,7 @@ import React, { useState, useMemo, useEffect, useRef } from "react";
 import { useApp } from "@/context/AppContext";
 import { Invoice } from "@/types";
 import { formatCurrency, formatDate, generateWhatsAppReceiptUrl } from "@/lib/utils";
-import { calculateInvoiceProductSaleTotal } from "@/lib/calculations";
+import { calculateInvoiceProductSaleTotal, calculateInvoiceSalesBreakdown } from "@/lib/calculations";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -29,6 +29,8 @@ import {
   CloudOff,
   ShoppingBag,
   Loader2,
+  Scissors,
+  CreditCard,
 } from "lucide-react";
 
 export function AdminInvoiceManagement() {
@@ -277,10 +279,31 @@ export function AdminInvoiceManagement() {
   const totalVoidCount = filteredInvoices.filter((i) => i.status === "void").length;
   const totalSettledAmount = settledInvoices.reduce((sum, i) => sum + (i.grand_total || 0), 0);
 
-  // Actual realized sale price sum of retail products (deducting discounts)
-  const filteredProductsTotal = settledInvoices.reduce((sum, inv) => {
-    return sum + calculateInvoiceProductSaleTotal(inv);
-  }, 0);
+  // Actual realized breakdown: Services Only vs Retail Products vs Membership
+  const {
+    filteredServicesTotal,
+    filteredRetailProductsTotal,
+    filteredMembershipTotal,
+    filteredMembershipCount,
+  } = useMemo(() => {
+    let services = 0;
+    let retail = 0;
+    let membership = 0;
+    let mCount = 0;
+    settledInvoices.forEach((inv) => {
+      const b = calculateInvoiceSalesBreakdown(inv);
+      services += b.servicesCollection;
+      retail += b.retailProductsCollection;
+      membership += b.membershipCollection;
+      mCount += b.membershipCount;
+    });
+    return {
+      filteredServicesTotal: services,
+      filteredRetailProductsTotal: retail,
+      filteredMembershipTotal: membership,
+      filteredMembershipCount: mCount,
+    };
+  }, [settledInvoices]);
 
   // RESET ALL FILTERS
   const handleResetFilters = () => {
@@ -503,8 +526,8 @@ export function AdminInvoiceManagement() {
         )}
       </div>
 
-      {/* DYNAMIC KPI METRIC CARDS WITH RETAIL PRODUCT SALES */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      {/* DYNAMIC KPI METRIC CARDS: SERVICES ONLY, PRODUCTS, MEMBERSHIP & TOTAL SETTLED */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
         <Card className="p-3.5 bg-zinc-950/80 border-zinc-800">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">Filtered Invoices</span>
@@ -516,18 +539,46 @@ export function AdminInvoiceManagement() {
           </div>
         </Card>
 
-        <Card className="p-3.5 bg-zinc-950/80 border-zinc-800">
+        <Card className="p-3.5 bg-zinc-950/80 border-indigo-500/25">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">Retail Products Sale</span>
+            <span className="text-[11px] font-bold text-indigo-300 uppercase tracking-wider">Services Only</span>
+            <div className="h-6 w-6 rounded-lg bg-indigo-500/20 text-indigo-400 flex items-center justify-center">
+              <Scissors className="h-3.5 w-3.5" />
+            </div>
+          </div>
+          <div className="mt-2 text-xl font-black text-indigo-300 font-mono">
+            {formatCurrency(filteredServicesTotal, settings.currency_symbol)}
+          </div>
+          <div className="text-[10px] text-zinc-400 mt-1">Services &amp; packages</div>
+        </Card>
+
+        <Card className="p-3.5 bg-zinc-950/80 border-pink-500/25">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-pink-300 uppercase tracking-wider">Total Products</span>
             <div className="h-6 w-6 rounded-lg bg-pink-500/20 text-pink-400 flex items-center justify-center">
               <ShoppingBag className="h-3.5 w-3.5" />
             </div>
           </div>
           <div className="mt-2 text-xl font-black text-pink-400 font-mono">
-            {formatCurrency(filteredProductsTotal, settings.currency_symbol)}
+            {formatCurrency(filteredRetailProductsTotal, settings.currency_symbol)}
           </div>
           <div className="text-[10px] text-zinc-400 mt-1">
-            Retail inventory sales
+            Retail inventory only
+          </div>
+        </Card>
+
+        <Card className="p-3.5 bg-zinc-950/80 border-amber-500/25">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-amber-300 uppercase tracking-wider">Total Membership</span>
+            <div className="h-6 w-6 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center">
+              <CreditCard className="h-3.5 w-3.5" />
+            </div>
+          </div>
+          <div className="mt-2 text-xl font-black text-amber-300 font-mono">
+            {formatCurrency(filteredMembershipTotal, settings.currency_symbol)}
+          </div>
+          <div className="text-[10px] text-zinc-400 mt-1">
+            {filteredMembershipCount} membership{filteredMembershipCount === 1 ? "" : "s"}
           </div>
         </Card>
 

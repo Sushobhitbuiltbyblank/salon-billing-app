@@ -4,7 +4,7 @@ import React, { useState, useMemo } from "react";
 import { useApp } from "@/context/AppContext";
 import { Invoice } from "@/types";
 import { formatCurrency, formatDate, generateWhatsAppReceiptUrl, cn } from "@/lib/utils";
-import { calculateInvoiceProductSaleTotal } from "@/lib/calculations";
+import { calculateInvoiceProductSaleTotal, calculateInvoiceSalesBreakdown } from "@/lib/calculations";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -25,6 +25,8 @@ import {
   CloudOff,
   RefreshCw,
   ShoppingBag,
+  Scissors,
+  CreditCard,
 } from "lucide-react";
 
 export function RecentInvoices() {
@@ -116,10 +118,31 @@ export function RecentInvoices() {
   const todayTotalCollection = todaySettled.reduce((sum, i) => sum + (i.grand_total || 0), 0);
   const todayVoidCount = todaysInvoices.filter((i) => i.status === "void").length;
 
-  // Actual realized sale price sum of retail products (deducting discounts)
-  const todayProductsTotal = todaySettled.reduce((sum, inv) => {
-    return sum + calculateInvoiceProductSaleTotal(inv);
-  }, 0);
+  // Actual realized breakdown: Services Only vs Retail Products (excl. Membership) vs Membership
+  const {
+    todayServicesTotal,
+    todayRetailProductsTotal,
+    todayMembershipTotal,
+    todayMembershipCount,
+  } = useMemo(() => {
+    let services = 0;
+    let retail = 0;
+    let membership = 0;
+    let mCount = 0;
+    todaySettled.forEach((inv) => {
+      const b = calculateInvoiceSalesBreakdown(inv);
+      services += b.servicesCollection;
+      retail += b.retailProductsCollection;
+      membership += b.membershipCollection;
+      mCount += b.membershipCount;
+    });
+    return {
+      todayServicesTotal: services,
+      todayRetailProductsTotal: retail,
+      todayMembershipTotal: membership,
+      todayMembershipCount: mCount,
+    };
+  }, [todaySettled]);
 
   return (
     <div className="space-y-6">
@@ -179,8 +202,8 @@ export function RecentInvoices() {
         </div>
       </div>
 
-      {/* TODAY SUMMARY STATS: 3-COLUMN CARDS WITH RETAIL PRODUCTS SALE TOTAL */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      {/* TODAY SUMMARY STATS: SERVICES ONLY, PRODUCTS, MEMBERSHIP & TOTAL COLLECTION */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
         {/* CARD 1: INVOICE COUNT */}
         <Card className="p-3.5 bg-zinc-950/80 border-zinc-800">
           <div className="flex items-center justify-between">
@@ -193,21 +216,51 @@ export function RecentInvoices() {
           </div>
         </Card>
 
-        {/* CARD 2: RETAIL PRODUCTS SALE AMOUNT */}
-        <Card className="p-3.5 bg-zinc-950/80 border-zinc-800">
+        {/* CARD 2: SERVICES ONLY COLLECTION */}
+        <Card className="p-3.5 bg-zinc-950/80 border-indigo-500/25">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">Retail Products Sale</span>
+            <span className="text-[11px] font-bold text-indigo-300 uppercase tracking-wider">Services Only</span>
+            <div className="h-6 w-6 rounded-lg bg-indigo-500/20 text-indigo-400 flex items-center justify-center">
+              <Scissors className="h-3.5 w-3.5" />
+            </div>
+          </div>
+          <div className="mt-2 text-2xl font-black text-indigo-300 font-mono">
+            {formatCurrency(todayServicesTotal, settings.currency_symbol)}
+          </div>
+          <div className="text-[10px] text-zinc-400 mt-1">Services &amp; packages</div>
+        </Card>
+
+        {/* CARD 3: RETAIL PRODUCTS SALE AMOUNT */}
+        <Card className="p-3.5 bg-zinc-950/80 border-pink-500/25">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-pink-300 uppercase tracking-wider">Total Products</span>
             <div className="h-6 w-6 rounded-lg bg-pink-500/20 text-pink-400 flex items-center justify-center">
               <ShoppingBag className="h-3.5 w-3.5" />
             </div>
           </div>
           <div className="mt-2 text-2xl font-black text-pink-400 font-mono">
-            {formatCurrency(todayProductsTotal, settings.currency_symbol)}
+            {formatCurrency(todayRetailProductsTotal, settings.currency_symbol)}
           </div>
-          <div className="text-[10px] text-zinc-400 mt-1">Take-home retail sales</div>
+          <div className="text-[10px] text-zinc-400 mt-1">Take-home retail only</div>
         </Card>
 
-        {/* CARD 3: TODAY GROSS COLLECTION */}
+        {/* CARD 4: MEMBERSHIP SALE AMOUNT */}
+        <Card className="p-3.5 bg-zinc-950/80 border-amber-500/25">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-amber-300 uppercase tracking-wider">Total Membership</span>
+            <div className="h-6 w-6 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center">
+              <CreditCard className="h-3.5 w-3.5" />
+            </div>
+          </div>
+          <div className="mt-2 text-2xl font-black text-amber-300 font-mono">
+            {formatCurrency(todayMembershipTotal, settings.currency_symbol)}
+          </div>
+          <div className="text-[10px] text-zinc-400 mt-1">
+            {todayMembershipCount} membership{todayMembershipCount === 1 ? "" : "s"} issued
+          </div>
+        </Card>
+
+        {/* CARD 5: TODAY GROSS COLLECTION */}
         <Card className="p-3.5 bg-gradient-to-br from-emerald-950/40 via-zinc-950 to-zinc-900/90 border-emerald-500/30">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold text-emerald-300 uppercase tracking-wider">Today&apos;s Collection</span>

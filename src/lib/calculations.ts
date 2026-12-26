@@ -251,6 +251,103 @@ export function calculateInvoiceServiceSaleTotal(invoice: Partial<Invoice>): num
   return Math.max(0, servicesSubtotal - serviceDiscountShare);
 }
 
+export interface InvoiceSalesBreakdown {
+  servicesCollection: number;
+  retailProductsCollection: number;
+  membershipCollection: number;
+  retailUnitsSold: number;
+  membershipCount: number;
+}
+
+/**
+ * Separates an invoice's realized net collection into three clean buckets:
+ * 1. Services Collection (services & packages after bill & loyalty discounts)
+ * 2. Retail Products Collection (take-home retail products ONLY, excluding Salon Membership)
+ * 3. Membership Collection (Salon Membership fee ONLY)
+ */
+export function calculateInvoiceSalesBreakdown(invoice: Partial<Invoice>): InvoiceSalesBreakdown {
+  if (invoice.status === "void" || (invoice.status as string) === "cancelled") {
+    return {
+      servicesCollection: 0,
+      retailProductsCollection: 0,
+      membershipCollection: 0,
+      retailUnitsSold: 0,
+      membershipCount: 0,
+    };
+  }
+
+  const {
+    invoiceSubtotal,
+    serviceItems,
+    productItems,
+    servicesSubtotal,
+    membershipSubtotal,
+    retailProductsSubtotal,
+    discountableBase,
+    discountOnDiscountable,
+    overflowOnMembership,
+    discountAmount,
+  } = getInvoiceItemBreakdownAndDiscount(invoice);
+
+  const retailProductItems = productItems.filter((it) => !isSalonMembershipItem(it));
+  const membershipItems = productItems.filter((it) => isSalonMembershipItem(it));
+
+  const retailUnitsSold = retailProductItems.reduce(
+    (sum, it) => sum + (Number(it.quantity) || 1),
+    0
+  );
+  const membershipCount = membershipItems.reduce(
+    (sum, it) => sum + (Number(it.quantity) || 1),
+    0
+  );
+
+  if (invoiceSubtotal <= 0) {
+    return {
+      servicesCollection: 0,
+      retailProductsCollection: 0,
+      membershipCollection: 0,
+      retailUnitsSold,
+      membershipCount,
+    };
+  }
+
+  const loyaltyDiscount = Math.max(0, Number(invoice.loyalty_discount_amount) || 0);
+
+  let servicesAfterBillDiscount = 0;
+  let retailAfterBillDiscount = 0;
+  let membershipAfterBillDiscount = 0;
+
+  if (serviceItems.length === 0 && membershipItems.length === 0) {
+    // Retail-only bill
+    retailAfterBillDiscount = Math.max(0, retailProductsSubtotal - discountAmount);
+  } else if (productItems.length === 0) {
+    // Services-only bill
+    servicesAfterBillDiscount = Math.max(0, servicesSubtotal - discountAmount);
+  } else {
+    membershipAfterBillDiscount = Math.max(0, membershipSubtotal - overflowOnMembership);
+    if (discountableBase > 0) {
+      servicesAfterBillDiscount = Math.max(
+        0,
+        servicesSubtotal - discountOnDiscountable * (servicesSubtotal / discountableBase)
+      );
+      retailAfterBillDiscount = Math.max(
+        0,
+        retailProductsSubtotal - discountOnDiscountable * (retailProductsSubtotal / discountableBase)
+      );
+    }
+  }
+
+  const servicesCollection = Math.max(0, servicesAfterBillDiscount - loyaltyDiscount);
+
+  return {
+    servicesCollection: Math.round(servicesCollection * 100) / 100,
+    retailProductsCollection: Math.round(retailAfterBillDiscount * 100) / 100,
+    membershipCollection: Math.round(membershipAfterBillDiscount * 100) / 100,
+    retailUnitsSold,
+    membershipCount,
+  };
+}
+
 
 export interface IndividualStaffCommission {
   staffId: string;

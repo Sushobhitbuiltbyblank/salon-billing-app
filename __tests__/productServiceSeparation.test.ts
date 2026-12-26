@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   calculateInvoiceTotals,
   calculateInvoiceProductSaleTotal,
+  calculateInvoiceSalesBreakdown,
   calculateInvoiceServiceSaleTotal,
   getInvoiceRealizationFactor,
 } from "@/lib/calculations";
@@ -447,6 +448,14 @@ describe("Product and Service Sales Separation", () => {
     expect(calculateInvoiceServiceSaleTotal(membershipBill)).toBe(1240);
     expect(getInvoiceRealizationFactor(membershipBill, membershipBill.items[2])).toBe(1);
     expect(getInvoiceRealizationFactor(membershipBill, membershipBill.items[0])).toBeCloseTo(1240 / 1400, 6);
+
+    expect(calculateInvoiceSalesBreakdown(membershipBill)).toEqual({
+      servicesCollection: 1240,
+      retailProductsCollection: 0,
+      membershipCollection: 200,
+      retailUnitsSold: 0,
+      membershipCount: 1,
+    });
   });
 });
 

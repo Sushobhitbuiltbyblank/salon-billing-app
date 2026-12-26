@@ -13,6 +13,7 @@ import {
   Sparkles,
   ArrowUpRight,
   CreditCard,
+  Scissors,
   QrCode,
   Banknote,
   Layers,
@@ -30,7 +31,7 @@ import {
 import { getTodayDateString } from "@/lib/membershipUtils";
 import {
   getInvoiceRealizationFactor,
-  calculateInvoiceProductSaleTotal,
+  calculateInvoiceSalesBreakdown,
 } from "@/lib/calculations";
 import {
   SalesBreakdownScope,
@@ -237,29 +238,41 @@ export function SalesOverview({ onOpenAnalytics }: { onOpenAnalytics?: () => voi
   const netProfit = grossSales - totalExpenses;
   const profitMargin = grossSales > 0 ? ((netProfit / grossSales) * 100).toFixed(1) : "0";
 
-  // Retail Product Sales KPIs
-  const { retailProductSales, retailUnitsSold, retailInvoicesCount } = useMemo(() => {
-    let sales = 0;
+  // Services Only vs Retail Products (excl. Membership) vs Membership Breakdown
+  const {
+    servicesCollectionTotal,
+    retailProductSales,
+    retailUnitsSold,
+    retailInvoicesCount,
+    membershipSalesTotal,
+    membershipSoldCount,
+  } = useMemo(() => {
+    let services = 0;
+    let retail = 0;
     let units = 0;
     let count = 0;
+    let membership = 0;
+    let mCount = 0;
 
     filteredInvoices.forEach((inv) => {
-      const pSale = calculateInvoiceProductSaleTotal(inv);
-      const hasProduct = (inv.items || []).some((it) => it.item_type === "product");
-      if (pSale > 0 || hasProduct) {
-        sales += pSale;
+      const b = calculateInvoiceSalesBreakdown(inv);
+      services += b.servicesCollection;
+      retail += b.retailProductsCollection;
+      units += b.retailUnitsSold;
+      if (b.retailProductsCollection > 0 || b.retailUnitsSold > 0) {
         count += 1;
-        const pUnits = (inv.items || [])
-          .filter((it) => it.item_type === "product")
-          .reduce((sum, it) => sum + (Number(it.quantity) || 1), 0);
-        units += pUnits;
       }
+      membership += b.membershipCollection;
+      mCount += b.membershipCount;
     });
 
     return {
-      retailProductSales: sales,
+      servicesCollectionTotal: services,
+      retailProductSales: retail,
       retailUnitsSold: units,
       retailInvoicesCount: count,
+      membershipSalesTotal: membership,
+      membershipSoldCount: mCount,
     };
   }, [filteredInvoices]);
 
@@ -499,6 +512,52 @@ export function SalesOverview({ onOpenAnalytics }: { onOpenAnalytics?: () => voi
             <span>{profitMargin}% net margin</span>
           </div>
         </Card>
+      </div>
+
+      {/* COLLECTION SPLIT STRIP: SERVICES ONLY • TOTAL PRODUCTS • TOTAL MEMBERSHIP */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="p-3.5 rounded-2xl border border-indigo-500/20 bg-zinc-900/75 flex items-center justify-between gap-3">
+          <div>
+            <span className="text-[11px] font-semibold text-indigo-300 block">Services Only Collection</span>
+            <div className="text-lg font-black text-white font-mono mt-0.5">
+              {formatCurrency(servicesCollectionTotal, settings.currency_symbol)}
+            </div>
+            <span className="text-[10px] text-zinc-500">Excludes retail products &amp; memberships</span>
+          </div>
+          <div className="h-8 w-8 rounded-xl bg-indigo-500/15 text-indigo-400 flex items-center justify-center shrink-0">
+            <Scissors className="h-4 w-4" />
+          </div>
+        </div>
+
+        <div className="p-3.5 rounded-2xl border border-pink-500/20 bg-zinc-900/75 flex items-center justify-between gap-3">
+          <div>
+            <span className="text-[11px] font-semibold text-pink-300 block">Total Products (Retail Only)</span>
+            <div className="text-lg font-black text-pink-300 font-mono mt-0.5">
+              {formatCurrency(retailProductSales, settings.currency_symbol)}
+            </div>
+            <span className="text-[10px] text-zinc-500 font-mono">
+              {retailUnitsSold} unit{retailUnitsSold === 1 ? "" : "s"} ({retailInvoicesCount} bills)
+            </span>
+          </div>
+          <div className="h-8 w-8 rounded-xl bg-pink-500/15 text-pink-400 flex items-center justify-center shrink-0">
+            <ShoppingBag className="h-4 w-4" />
+          </div>
+        </div>
+
+        <div className="p-3.5 rounded-2xl border border-amber-500/20 bg-zinc-900/75 flex items-center justify-between gap-3">
+          <div>
+            <span className="text-[11px] font-semibold text-amber-300 block">Total Membership</span>
+            <div className="text-lg font-black text-amber-300 font-mono mt-0.5">
+              {formatCurrency(membershipSalesTotal, settings.currency_symbol)}
+            </div>
+            <span className="text-[10px] text-zinc-500 font-mono">
+              {membershipSoldCount} membership{membershipSoldCount === 1 ? "" : "s"} issued
+            </span>
+          </div>
+          <div className="h-8 w-8 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center shrink-0">
+            <CreditCard className="h-4 w-4" />
+          </div>
+        </div>
       </div>
 
       {/* COMPACT DAILY LOYALTY SUMMARY STRIP */}
