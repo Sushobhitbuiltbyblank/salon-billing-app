@@ -1,5 +1,6 @@
 import { Customer, Invoice, InvoiceItem, Staff, StaffPerformanceSummary, DiscountType } from "@/types";
 import { CustomerVisitFilter, matchesCustomerVisitFilter, normalizePhoneNumber } from "./customerUtils";
+import { isSalonMembershipItem } from "./membershipUtils";
 
 export function calculateItemTotal(
   unitPrice: number,
@@ -55,10 +56,25 @@ export function calculateInvoiceTotals(params: {
   // Grand Total rounded to nearest integer / standard currency
   const grandTotal = Math.max(0, Math.round(taxableAmount + taxAmount));
 
-  // Proportional net totals after invoice-level discount
-  const realizationFactor = subtotal > 0 ? Math.max(0, (subtotal - discountAmount) / subtotal) : 1;
-  const servicesNetTotal = servicesSubtotal * realizationFactor;
-  const productsNetTotal = productsSubtotal * realizationFactor;
+  // Salon Membership fee is never reduced by bill-level discount unless bill discount exceeds all other items
+  const membershipSubtotal = items
+    .filter((item) => isSalonMembershipItem(item))
+    .reduce((sum, item) => sum + (item.total_price || 0), 0);
+  const retailProductsSubtotal = Math.max(0, productsSubtotal - membershipSubtotal);
+  const discountableBase = Math.max(0, subtotal - membershipSubtotal);
+  const discountOnDiscountable = Math.min(discountableBase, discountAmount);
+  const overflowOnMembership = Math.max(0, discountAmount - discountableBase);
+
+  const servicesNetTotal =
+    discountableBase > 0
+      ? Math.max(0, servicesSubtotal - discountOnDiscountable * (servicesSubtotal / discountableBase))
+      : 0;
+  const retailProductsNet =
+    discountableBase > 0
+      ? Math.max(0, retailProductsSubtotal - discountOnDiscountable * (retailProductsSubtotal / discountableBase))
+      : 0;
+  const membershipNet = Math.max(0, membershipSubtotal - overflowOnMembership);
+  const productsNetTotal = membershipNet + retailProductsNet;
 
   return {
     subtotal,
@@ -75,23 +91,54 @@ export function calculateInvoiceTotals(params: {
 }
 
 /**
- * Calculates the realization factor (net sales / subtotal) for an invoice after overall bill discounts.
+ * Calculates the realization factor (net sales / subtotal) for an invoice (or specific item)
+ * after overall bill discounts, preserving Salon Membership fee at 100% whenever other items absorb the discount.
  */
-export function getInvoiceRealizationFactor(invoice: Partial<Invoice>): number {
-  const items = invoice.items || [];
-  const invoiceSubtotal =
-    invoice.subtotal !== undefined && invoice.subtotal > 0
-      ? invoice.subtotal
-      : items.reduce(
-          (sum, it) =>
-            sum +
-            (it.total_price !== undefined
-              ? it.total_price
-              : calculateItemTotal(it.unit_price, it.quantity, it.discount)),
-          0
-        );
+export function getInvoiceRealizationFactor(
+  invoice: Partial<Invoice>,
+  item?: Partial<InvoiceItem>
+): number {
+  const {
+    invoiceSubtotal,
+    discountAmount,
+    membershipSubtotal,
+    discountableBase,
+    discountOnDiscountable,
+    overflowOnMembership,
+  } = getInvoiceItemBreakdownAndDiscount(invoice);
 
   if (invoiceSubtotal <= 0) return 0;
+
+  if (item && membershipSubtotal > 0) {
+    if (isSalonMembershipItem(item)) {
+      return membershipSubtotal > 0
+        ? Math.max(0, (membershipSubtotal - overflowOnMembership) / membershipSubtotal)
+        : 1;
+    }
+    if (discountableBase > 0) {
+      return Math.max(0, (discountableBase - discountOnDiscountable) / discountableBase);
+    }
+    return 1;
+  }
+
+  return Math.max(0, (invoiceSubtotal - discountAmount) / invoiceSubtotal);
+}
+
+function getInvoiceItemBreakdownAndDiscount(invoice: Partial<Invoice>) {
+  const items = invoice.items || [];
+  const itemSum = (list: InvoiceItem[]) =>
+    list.reduce(
+      (sum, it) =>
+        sum +
+        (it.total_price !== undefined
+          ? it.total_price
+          : calculateItemTotal(it.unit_price, it.quantity, it.discount)),
+      0
+    );
+
+  const computedSubtotal = itemSum(items);
+  const invoiceSubtotal =
+    invoice.subtotal !== undefined && invoice.subtotal > 0 ? invoice.subtotal : computedSubtotal;
 
   const discountAmount =
     invoice.discount_amount !== undefined
@@ -100,64 +147,78 @@ export function getInvoiceRealizationFactor(invoice: Partial<Invoice>): number {
       ? (invoiceSubtotal * (invoice.discount_value || 0)) / 100
       : Math.min(invoiceSubtotal, invoice.discount_value || 0);
 
-  return Math.max(0, (invoiceSubtotal - discountAmount) / invoiceSubtotal);
+  const serviceItems = items.filter((it) => it.item_type !== "product");
+  const productItems = items.filter((it) => it.item_type === "product");
+  const membershipItems = productItems.filter((it) => isSalonMembershipItem(it));
+  const retailProductItems = productItems.filter((it) => !isSalonMembershipItem(it));
+
+  const servicesSubtotal = itemSum(serviceItems);
+  const productsSubtotal = itemSum(productItems);
+  const membershipSubtotal = itemSum(membershipItems);
+  const retailProductsSubtotal = itemSum(retailProductItems);
+
+  const discountableBase = Math.max(0, invoiceSubtotal - membershipSubtotal);
+  const discountOnDiscountable = Math.min(discountableBase, discountAmount);
+  const overflowOnMembership = Math.max(0, discountAmount - discountableBase);
+
+  return {
+    invoiceSubtotal,
+    discountAmount,
+    serviceItems,
+    productItems,
+    servicesSubtotal,
+    productsSubtotal,
+    membershipSubtotal,
+    retailProductsSubtotal,
+    discountableBase,
+    discountOnDiscountable,
+    overflowOnMembership,
+  };
 }
 
 /**
  * Calculates the actual realized sale price sum of retail products in an invoice,
  * deducting both item-level discounts and any bill-level invoice discount.
- * 
- * For a retail-only invoice (e.g. BZ-20260909-5317), this equals the products subtotal
- * minus the invoice discount given. For mixed bills, discounts are allocated proportionally.
+ *
+ * When Salon Membership is on the bill alongside services/retail products, the bill discount
+ * is absorbed by the discountable services/retail items rather than discounting the membership fee.
  */
 export function calculateInvoiceProductSaleTotal(invoice: Partial<Invoice>): number {
   if (invoice.status === "void" || (invoice.status as string) === "cancelled") {
     return 0;
   }
 
-  const items = invoice.items || [];
-  const productItems = items.filter((it) => it.item_type === "product");
+  const {
+    invoiceSubtotal,
+    discountAmount,
+    serviceItems,
+    productItems,
+    productsSubtotal,
+    membershipSubtotal,
+    retailProductsSubtotal,
+    discountableBase,
+    discountOnDiscountable,
+    overflowOnMembership,
+  } = getInvoiceItemBreakdownAndDiscount(invoice);
+
   if (productItems.length === 0) return 0;
 
-  const invoiceSubtotal =
-    invoice.subtotal !== undefined && invoice.subtotal > 0
-      ? invoice.subtotal
-      : items.reduce(
-          (sum, it) =>
-            sum +
-            (it.total_price !== undefined
-              ? it.total_price
-              : calculateItemTotal(it.unit_price, it.quantity, it.discount)),
-          0
-        );
-
-  const discountAmount =
-    invoice.discount_amount !== undefined
-      ? invoice.discount_amount
-      : invoice.discount_type === "percentage"
-      ? (invoiceSubtotal * (invoice.discount_value || 0)) / 100
-      : Math.min(invoiceSubtotal, invoice.discount_value || 0);
-
-  const productsSubtotal = productItems.reduce(
-    (sum, it) =>
-      sum +
-      (it.total_price !== undefined
-        ? it.total_price
-        : calculateItemTotal(it.unit_price, it.quantity, it.discount)),
-    0
-  );
-
-  // If there are only products in the invoice (no services/packages),
-  // the entire bill discount was given directly on retail products.
-  const nonProductItems = items.filter((it) => it.item_type !== "product");
-  if (nonProductItems.length === 0) {
+  if (serviceItems.length === 0 && membershipSubtotal === 0) {
     return Math.max(0, productsSubtotal - discountAmount);
   }
 
-  // Mixed bill (services & products): allocate bill discount proportionally
   if (invoiceSubtotal <= 0) return 0;
-  const productDiscountShare = discountAmount * (productsSubtotal / invoiceSubtotal);
-  return Math.max(0, productsSubtotal - productDiscountShare);
+
+  const membershipNet = Math.max(0, membershipSubtotal - overflowOnMembership);
+  const retailNet =
+    discountableBase > 0
+      ? Math.max(
+          0,
+          retailProductsSubtotal - discountOnDiscountable * (retailProductsSubtotal / discountableBase)
+        )
+      : 0;
+
+  return Math.max(0, membershipNet + retailNet);
 }
 
 /**
@@ -169,45 +230,24 @@ export function calculateInvoiceServiceSaleTotal(invoice: Partial<Invoice>): num
     return 0;
   }
 
-  const items = invoice.items || [];
-  const serviceItems = items.filter((it) => it.item_type !== "product");
+  const {
+    invoiceSubtotal,
+    discountAmount,
+    serviceItems,
+    productItems,
+    servicesSubtotal,
+    discountableBase,
+    discountOnDiscountable,
+  } = getInvoiceItemBreakdownAndDiscount(invoice);
+
   if (serviceItems.length === 0) return 0;
 
-  const invoiceSubtotal =
-    invoice.subtotal !== undefined && invoice.subtotal > 0
-      ? invoice.subtotal
-      : items.reduce(
-          (sum, it) =>
-            sum +
-            (it.total_price !== undefined
-              ? it.total_price
-              : calculateItemTotal(it.unit_price, it.quantity, it.discount)),
-          0
-        );
-
-  const discountAmount =
-    invoice.discount_amount !== undefined
-      ? invoice.discount_amount
-      : invoice.discount_type === "percentage"
-      ? (invoiceSubtotal * (invoice.discount_value || 0)) / 100
-      : Math.min(invoiceSubtotal, invoice.discount_value || 0);
-
-  const servicesSubtotal = serviceItems.reduce(
-    (sum, it) =>
-      sum +
-      (it.total_price !== undefined
-        ? it.total_price
-        : calculateItemTotal(it.unit_price, it.quantity, it.discount)),
-    0
-  );
-
-  const productItems = items.filter((it) => it.item_type === "product");
   if (productItems.length === 0) {
     return Math.max(0, servicesSubtotal - discountAmount);
   }
 
-  if (invoiceSubtotal <= 0) return 0;
-  const serviceDiscountShare = discountAmount * (servicesSubtotal / invoiceSubtotal);
+  if (invoiceSubtotal <= 0 || discountableBase <= 0) return 0;
+  const serviceDiscountShare = discountOnDiscountable * (servicesSubtotal / discountableBase);
   return Math.max(0, servicesSubtotal - serviceDiscountShare);
 }
 
@@ -418,10 +458,8 @@ export function calculateStaffPerformance(
   invoices
     .filter((inv) => inv.status !== "void" && (inv.status as string) !== "cancelled")
     .forEach((invoice) => {
-      // Realization factor across all items on this bill (e.g. 200/250 = 0.8)
-      const invoiceRealizationFactor = getInvoiceRealizationFactor(invoice);
-
       (invoice.items || []).forEach((item) => {
+        const itemRealizationFactor = getInvoiceRealizationFactor(invoice, item);
         // PACKAGE COMBO: CREDIT INDIVIDUAL SERVICES TO RESPECTIVE ASSIGNED STYLISTS
         if (
           item.item_type === "package" &&
@@ -432,7 +470,7 @@ export function calculateStaffPerformance(
             (item.total_price !== undefined
               ? item.total_price
               : calculateItemTotal(item.unit_price, item.quantity, item.discount)) *
-            invoiceRealizationFactor;
+            itemRealizationFactor;
 
           const totalServicesCatalogPrice = item.package_services.reduce(
             (s, ps) => s + (Number(ps.price) || 0),
@@ -526,7 +564,7 @@ export function calculateStaffPerformance(
         }
 
         // REGULAR SERVICE / PRODUCT COMMISSIONS (N-STAFF SUPPORT)
-        const comm = calculateItemStaffCommissions(item, staffList, invoiceRealizationFactor);
+        const comm = calculateItemStaffCommissions(item, staffList, itemRealizationFactor);
         comm.splits.forEach((split) => {
           if (split.staffId && summaryMap.has(split.staffId)) {
             const entry = summaryMap.get(split.staffId)!;
@@ -635,7 +673,6 @@ export function calculateGenderSalesDistribution(
 
     const invKey = inv.id || inv.invoice_number || `idx_${idx}`;
     const invGrandTotal = Number(inv.grand_total) || 0;
-    const factor = getInvoiceRealizationFactor(inv);
     const primaryClientKey = getInvoiceClientKey(inv);
 
     const directGender = normalizeGenderBucket(inv.customer_gender);
@@ -659,7 +696,7 @@ export function calculateGenderSalesDistribution(
         it.total_price !== undefined
           ? Number(it.total_price) || 0
           : calculateItemTotal(it.unit_price || 0, it.quantity || 1, it.discount || 0);
-      const itemNet = rawItemTotal * factor;
+      const itemNet = rawItemTotal * getInvoiceRealizationFactor(inv, it);
       const itemGuestGender = normalizeGenderBucket(it.guest_gender);
 
       const getGuestClientKey = (guestPhone?: string, guestName?: string): string | null => {

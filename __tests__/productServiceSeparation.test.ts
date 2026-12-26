@@ -393,5 +393,60 @@ describe("Product and Service Sales Separation", () => {
     expect(calculateInvoiceProductSaleTotal(voidInvoice)).toBe(0);
     expect(calculateInvoiceServiceSaleTotal(voidInvoice)).toBe(0);
   });
+
+  it("keeps Salon Membership net sale un-discounted when bill discount applies to services (#BZ-20261225-14452778)", () => {
+    const membershipBill: Invoice = {
+      id: "inv-mem-bill",
+      invoice_number: "BZ-20261225-14452778",
+      customer_name: "bharti",
+      subtotal: 1600,
+      discount_amount: 160,
+      discount_type: "flat",
+      discount_value: 160,
+      tax_amount: 0,
+      tax_rate: 0,
+      grand_total: 1440,
+      payment_mode: "cash",
+      status: "paid",
+      created_at: new Date().toISOString(),
+      items: [
+        {
+          id: "s1",
+          item_id: "33333333-3333-3333-3333-333333330006",
+          item_name: "Detan - Ozon",
+          item_type: "service",
+          quantity: 1,
+          unit_price: 300,
+          discount: 0,
+          total_price: 300,
+        },
+        {
+          id: "s2",
+          item_id: "b1658bde-546d-41a1-b72c-10b9e6f16a2f",
+          item_name: "lotus facial",
+          item_type: "service",
+          quantity: 1,
+          unit_price: 1100,
+          discount: 0,
+          total_price: 1100,
+        },
+        {
+          id: "m1",
+          item_id: "33333333-3333-3333-3333-333333330901",
+          item_name: "Salon Membership",
+          item_type: "product",
+          quantity: 1,
+          unit_price: 200,
+          discount: 0,
+          total_price: 200,
+        },
+      ],
+    };
+
+    expect(calculateInvoiceProductSaleTotal(membershipBill)).toBe(200);
+    expect(calculateInvoiceServiceSaleTotal(membershipBill)).toBe(1240);
+    expect(getInvoiceRealizationFactor(membershipBill, membershipBill.items[2])).toBe(1);
+    expect(getInvoiceRealizationFactor(membershipBill, membershipBill.items[0])).toBeCloseTo(1240 / 1400, 6);
+  });
 });
 

@@ -470,7 +470,6 @@ export function AdminAnalyticsDashboard() {
     const pMap = new Map<string, { name: string; count: number; revenue: number }>();
 
     filteredInvoices.forEach((inv) => {
-      const factor = getInvoiceRealizationFactor(inv);
       inv.items?.forEach((it) => {
         const targetMap = it.item_type === "product" ? pMap : sMap;
         const key = it.item_name;
@@ -480,7 +479,7 @@ export function AdminAnalyticsDashboard() {
           it.total_price !== undefined
             ? it.total_price
             : (it.unit_price || 0) * (it.quantity || 1) - (it.discount || 0);
-        curr.revenue += itemNet * factor;
+        curr.revenue += itemNet * getInvoiceRealizationFactor(inv, it);
         targetMap.set(key, curr);
       });
     });

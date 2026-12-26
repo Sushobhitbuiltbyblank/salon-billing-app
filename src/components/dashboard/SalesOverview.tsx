@@ -288,13 +288,12 @@ export function SalesOverview({ onOpenAnalytics }: { onOpenAnalytics?: () => voi
     const productMap = new Map<string, { name: string; type: string; count: number; revenue: number }>();
 
     filteredInvoices.forEach((inv) => {
-      const factor = getInvoiceRealizationFactor(inv);
       inv.items.forEach((item) => {
         const itemNet =
           item.total_price !== undefined
             ? item.total_price
             : (item.unit_price || 0) * (item.quantity || 1) - (item.discount || 0);
-        const realizedRevenue = itemNet * factor;
+        const realizedRevenue = itemNet * getInvoiceRealizationFactor(inv, item);
 
         if (item.item_type === "product") {
           const existing = productMap.get(item.item_name) || {
